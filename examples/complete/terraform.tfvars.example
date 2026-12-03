@@ -5,3 +5,4 @@ storage            = "ceph-vm"
 image              = "local:import/noble-server-cloudimg-amd64.qcow2"
 container_template = "local:vztmpl/debian-13-standard_13.1-1_amd64.tar.zst"
 ssh_key            = "ssh-ed25519 AAAA... ops@corp"
+# start            = false   # make the guests and leave them stopped

@@ -1,6 +1,6 @@
 # A small shop on Tulpar VE: its own pool, folder and tag; its network (an SDN VLAN zone, a VNet and a subnet); two
-# web VMs from a cloud image set up by cloud-init, kept on different nodes by DRS, the first under HA; a cache in a
-# container; the web servers' firewall as a security group.
+# web VMs from a cloud image set up by cloud-init, kept on different nodes by DRS where the cluster has them, the first
+# under HA; a cache in a container; the web servers' firewall as a security group.
 
 locals {
   gateway = cidrhost(var.network, 1)
@@ -93,6 +93,7 @@ resource "tulpar_vm" "web" {
     ip       = [{ address = "${cidrhost(var.network, 11 + count.index)}/${local.prefix}", gateway = local.gateway }]
   }
 
+  started    = var.start
   depends_on = [tulpar_sdn_subnet.shop]
 }
 
@@ -111,11 +112,13 @@ resource "tulpar_drs_rule" "web_apart" {
   name    = "shop-web-apart"
   type    = "apart"
   guests  = tulpar_vm.web[*].vmid
+  policy  = "should" # where the cluster has the nodes; "must" refuses a cluster smaller than the rule
 }
 
 resource "tulpar_ha" "web" {
   cluster     = var.cluster
   vmid        = tulpar_vm.web[0].vmid
+  state       = var.start ? "started" : "stopped" # HA keeps the VM as the guests are meant to be
   max_restart = 2
 }
 
@@ -139,5 +142,6 @@ resource "tulpar_container" "cache" {
     gw     = local.gateway
   }
 
+  started    = var.start
   depends_on = [tulpar_sdn_subnet.shop]
 }

@@ -45,3 +45,9 @@ variable "vlan" {
   description = "The shop network's VLAN."
   default     = 377
 }
+
+variable "start" {
+  type        = bool
+  description = "Run the guests once made (false: made and left stopped)."
+  default     = true
+}
