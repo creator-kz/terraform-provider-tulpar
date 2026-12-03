@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.0 (unreleased)
+## 0.1.0 (2026-12-03)
 
 The first release, for Tulpar VE 1.31.0 or later.
 
@@ -14,5 +14,8 @@ The first release, for Tulpar VE 1.31.0 or later.
   `tulpar_vms`, `tulpar_containers`, `tulpar_vm`, `tulpar_networks`, `tulpar_roles`, `tulpar_privileges`,
   `tulpar_licence`.
 * Every change carries an `Idempotency-Key` and the ETag read (`If-Match`); long actions wait for their tasks; applies
-  of SDN, the IPAM and node networks run one at a time per cluster or node.
-* Tested with OpenTofu 1.13, Terraform 1.17 and Terraform 1.5.7.
+  of SDN, the IPAM and node networks run one at a time per cluster or node; the API's rate limits (429) are waited out
+  for up to 10 minutes.
+* Tested: the acceptance tests with OpenTofu 1.13.11, Terraform 1.17.3 and Terraform 1.5.7; `examples/complete`
+  applied, planned again without changes and destroyed against Tulpar's API over a real EVI with OpenTofu 1.6.3 and
+  Terraform 1.5.7, the provider installed from the network mirror a Tulpar console serves.
