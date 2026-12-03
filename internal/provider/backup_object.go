@@ -340,7 +340,8 @@ func (r *backupResource) Create(ctx context.Context, req resource.CreateRequest,
 		return
 	}
 	body["existing"] = false
-	resp.State.Raw = req.Plan.Raw.Copy() // the plan, its computed values filled by the read below
+	// the state stays null until the object is made: a refused create records nothing — a recorded one would be
+	// tainted, and the next apply would delete the site's object of that name (made outside this configuration)
 	if _, err := r.c.Do(ctx, client.Request{Method: "PUT", Path: r.path(name), Body: body}); err != nil {
 		if client.CodeOf(err) == "exists" {
 			if _, got := r.c.Do(ctx, client.Request{Path: r.path(name)}); client.IsNotFound(got) {
@@ -356,6 +357,7 @@ func (r *backupResource) Create(ctx context.Context, req resource.CreateRequest,
 		fail(&resp.Diagnostics, "Cannot make "+r.title, err)
 		return
 	}
+	resp.State.Raw = req.Plan.Raw.Copy() // made: the plan, its computed values filled by the read below
 	if r.secret != nil {
 		r.writeSecret(ctx, req.Config, name, &resp.Diagnostics)
 		var ver types.Int64
@@ -381,28 +383,33 @@ func (r *backupResource) Update(ctx context.Context, req resource.UpdateRequest,
 	if resp.Diagnostics.HasError() || !r.ready(ctx, &resp.Diagnostics) {
 		return
 	}
-	resp.State.Raw = req.Plan.Raw.Copy()
 	if r.changed(ctx, req, &resp.Diagnostics) {
 		body["existing"] = true
 		_, err := r.c.Do(ctx, client.Request{Method: "PUT", Path: r.path(name), Body: body,
 			IfMatch: etagOf(ctx, req.Private)})
 		if err != nil {
+			// the state stays the prior one (the framework's): nothing of this change — a new secret's version
+			// neither — is recorded, so the next apply makes it again
 			fail(&resp.Diagnostics, "Cannot change "+r.title, err)
 			return
 		}
 	}
+	resp.State.Raw = req.Plan.Raw.Copy() // the plan, its computed values filled by the read below
 	if r.secret != nil {
 		var was, now types.Int64
 		resp.Diagnostics.Append(req.State.GetAttribute(ctx, path.Root(r.secret.version), &was)...)
 		resp.Diagnostics.Append(req.Plan.GetAttribute(ctx, path.Root(r.secret.version), &now)...)
 		if !was.Equal(now) {
-			r.writeSecret(ctx, req.Config, name, &resp.Diagnostics)
+			var wrote diag.Diagnostics
+			r.writeSecret(ctx, req.Config, name, &wrote)
+			if wrote.HasError() {
+				now = was // not written: the version the state keeps is the one written, the next apply tries again
+			}
+			resp.Diagnostics.Append(wrote...)
 		}
 		resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root(r.secret.version), now)...)
 	}
-	if !resp.Diagnostics.HasError() {
-		r.read(ctx, name, &resp.State, resp.Private, &resp.Diagnostics)
-	}
+	r.read(ctx, name, &resp.State, resp.Private, &resp.Diagnostics) // the object's fields as the API has them now
 }
 
 // changed: the object's own fields differ between the state and the plan (a new secret's version alone writes only

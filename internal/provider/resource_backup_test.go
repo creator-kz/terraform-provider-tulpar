@@ -4,12 +4,16 @@
 package provider
 
 import (
+	"context"
 	"fmt"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-plugin-testing/plancheck"
+	"github.com/hashicorp/terraform-plugin-testing/terraform"
 	"github.com/hashicorp/terraform-plugin-testing/tfversion"
+
+	"github.com/creator-kz/terraform-provider-tulpar/internal/client"
 )
 
 // The own backup's objects (Tulpar 1.32, the capability «backup»): the fake site has the component on, a dir
@@ -151,6 +155,23 @@ resource "tulpar_backup_target" "usb" {
 				resource.TestCheckResourceAttr("tulpar_backup_target.s3", "secret_key_wo_version", "2"),
 				resource.TestCheckNoResourceAttr("tulpar_backup_target.s3", "secret_key_wo"),
 			)},
+			// a change refused (made in between) in the apply of a new secret: nothing of it is recorded — the
+			// version stays 2, so the next apply writes the secret
+			{Config: targetCfg("site/moved", `secret_key_wo = "Acc-S3-Secret-3"
+  secret_key_wo_version = 3`), ExpectError: staleSays,
+				ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{changedBetween{t, "PUT",
+					"/backup/targets/acc-s3", map[string]any{"type": "s3", "node": "evi01",
+						"endpoint": "https://s3.example.kz", "bucket": "acc-bucket", "access_key": "ACCKEY",
+						"path_style": true, "prefix": "site/between"}}}}},
+			{RefreshState: true, ExpectNonEmptyPlan: true, Check: resource.ComposeAggregateTestCheckFunc(
+				resource.TestCheckResourceAttr("tulpar_backup_target.s3", "secret_key_wo_version", "2"),
+				resource.TestCheckResourceAttr("tulpar_backup_target.s3", "prefix", "site/between"),
+			)},
+			{Config: targetCfg("site/moved", `secret_key_wo = "Acc-S3-Secret-3"
+  secret_key_wo_version = 3`), Check: resource.ComposeAggregateTestCheckFunc(
+				resource.TestCheckResourceAttr("tulpar_backup_target.s3", "secret_key_wo_version", "3"),
+				resource.TestCheckResourceAttr("tulpar_backup_target.s3", "prefix", "site/moved"),
+			)},
 		},
 	})
 }
@@ -193,6 +214,38 @@ resource "tulpar_backup_media_pool" "dup" {
   target = "lib1"
 }
 `, ExpectError: says("The name is taken")},
+		},
+	})
+}
+
+// TestAccBackupObjectOfTheSiteIsLeftAlone: a configuration naming a target the site already has (made outside it)
+// fails with the import hint and records nothing — the configuration's next apply without it leaves the site's
+// target where it was (a recorded, tainted one would be destroyed, and the site's target with it).
+func TestAccBackupObjectOfTheSiteIsLeftAlone(t *testing.T) {
+	there := func(*terraform.State) error {
+		if _, err := testAccClient(t).Do(context.Background(), client.Request{Path: "/backup/targets/acc-there"}); err != nil {
+			return fmt.Errorf("the site's own target acc-there is gone: %v", err)
+		}
+		return nil
+	}
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{PreConfig: func() {
+				testAccCall(t, "PUT", "/backup/targets/acc-there", nil, map[string]any{"type": "usb", "node": "evi01"})
+				t.Cleanup(func() { // the site's target, whatever the test came to
+					_, _, _ = testAccClient(t).Change(context.Background(), client.Request{Method: "DELETE",
+						Path: "/backup/targets/acc-there"})
+				})
+			}, Config: `
+resource "tulpar_backup_target" "there" {
+  name = "acc-there"
+  type = "usb"
+  node = "evi01"
+}
+`, ExpectError: says("Import it")},
+			{Config: "# the target is out of the configuration\n", Check: there},
 		},
 	})
 }
