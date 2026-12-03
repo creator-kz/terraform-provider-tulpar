@@ -13,6 +13,7 @@ import (
 
 	"github.com/hashicorp/terraform-plugin-framework/providerserver"
 	"github.com/hashicorp/terraform-plugin-go/tfprotov6"
+	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
 
 	"github.com/creator-kz/terraform-provider-tulpar/internal/client"
@@ -67,3 +68,18 @@ func testAccGone(t *testing.T, paths ...string) func(*terraform.State) error {
 }
 
 func regexpMust(s string) *regexp.Regexp { return regexp.MustCompile(s) }
+
+// changedBetween changes an object through the API after Terraform's plan and before its apply (a PreApply plan
+// check): the apply then carries an ETag that is no longer the object's.
+type changedBetween struct {
+	t            *testing.T
+	method, path string
+	body         any
+}
+
+func (c changedBetween) CheckPlan(context.Context, plancheck.CheckPlanRequest, *plancheck.CheckPlanResponse) {
+	testAccCall(c.t, c.method, c.path, nil, c.body)
+}
+
+// staleSays is what a change refused for a stale ETag says.
+var staleSays = regexp.MustCompile(`changed since it was read`)
