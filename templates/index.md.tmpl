@@ -8,7 +8,8 @@ description: |-
 
 The provider describes a site of Tulpar VE as code: VMs and containers, images in storages, SDN zones, VNets and
 subnets, the fabric IPAM, the firewall, HA, availability groups, DRS, node networks, resource pools, folders, tags,
-roles, bindings, API applications and event subscriptions. It works with OpenTofu 1.6 or later and Terraform 1.5 or
+roles, bindings, API applications, event subscriptions and, from 0.2.0, the site's own backup (repositories, targets,
+media pools, copy policies, restore tests, the catalog of copies). It works with OpenTofu 1.6 or later and Terraform 1.5 or
 later and talks only to Tulpar's integration API (`/api/v1` on port 8444 of the console's address) as an
 application of Tulpar: what the application's role allows at its scopes is what the provider can do.
 
@@ -35,7 +36,9 @@ certificate. The console's certificate is checked against the site's CA (`ca_fil
 * Applies of SDN, of the fabric IPAM and of a node's network run one at a time for a cluster or a node: several such
   resources in one apply wait for each other.
 * Secrets the API shows once (an application's secret, a subscription's secret) and a VM's cloud-init password are kept
-  in the state as sensitive values: keep the state encrypted.
+  in the state as sensitive values: keep the state encrypted. The secrets of the backup's S3 targets and SMB
+  repositories are write-only (`secret_key_wo`, `password_wo`; Terraform 1.11 or OpenTofu 1.11): never in the plan or
+  the state.
 
 ## Guides
 
