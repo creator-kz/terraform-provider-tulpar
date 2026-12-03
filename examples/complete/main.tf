@@ -1,6 +1,7 @@
 # A small shop on Tulpar VE: its own pool, folder and tag; its network (an SDN VLAN zone, a VNet and a subnet); two
 # web VMs from a cloud image set up by cloud-init, kept on different nodes by DRS where the cluster has them, the first
-# under HA; a cache in a container; the web servers' firewall as a security group.
+# under HA; a cache in a container; the web servers' firewall as a security group; with var.backup, its backups copied
+# off the node every night.
 
 locals {
   gateway = cidrhost(var.network, 1)
@@ -144,4 +145,32 @@ resource "tulpar_container" "cache" {
 
   started    = var.start
   depends_on = [tulpar_sdn_subnet.shop]
+}
+
+# The shop's backups (var.backup): EVI's jobs write them to a directory of the node; a policy copies the newest of each
+# shop guest every night to a set of USB disks plugged into the node and keeps a week of them.
+
+resource "tulpar_backup_repository" "shop" {
+  count = var.backup ? 1 : 0
+  name  = "shop-bk"
+  type  = "dir"
+  node  = var.node
+  path  = "/srv/backup/shop"
+}
+
+resource "tulpar_backup_target" "shop" {
+  count = var.backup ? 1 : 0
+  name  = "shop-usb"
+  type  = "usb"
+  node  = var.node
+}
+
+resource "tulpar_backup_policy" "shop" {
+  count    = var.backup ? 1 : 0
+  name     = "shop-nightly"
+  from     = [tulpar_backup_repository.shop[0].name]
+  to       = tulpar_backup_target.shop[0].name
+  guests   = { tags = [tulpar_tag.shop.name] }
+  schedule = "daily"
+  keep     = { daily = 7 }
 }

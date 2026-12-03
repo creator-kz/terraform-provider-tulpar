@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.2.0 (unreleased)
+
+For Tulpar VE 1.32.0 or later: the site's own backup.
+
+* Resources: `tulpar_backup_repository`, `tulpar_backup_target`, `tulpar_backup_media_pool`, `tulpar_backup_policy`,
+  `tulpar_backup_restore_test` — each read with the ETag of its settings, changed whole under `If-Match`, imported by
+  its name; one not destroyed while another names it says who.
+* Data sources: `tulpar_backup_copies` (the catalog of copies), `tulpar_backup_runs`.
+* An S3 target's key and an SMB repository's password are write-only attributes (`secret_key_wo`, `password_wo` with
+  their `*_version`; Terraform 1.11+ or OpenTofu 1.11+): never in the plan or the state; `secret_set` tells whether the
+  site keeps one.
+* `examples/complete`: `backup = true` copies the shop's backups to USB disks of its node every night.
+* A missing capability names the Tulpar that brings it (`backup` — 1.32.0) and the licence's function.
+* Fixed: an upload repeated after a refusal (429, 503) could send an empty body — the transport still read the refused
+  attempt's file on the shared offset; each attempt now reads the file with its own reader.
+
 ## 0.1.0 (2026-12-03)
 
 The first release, for Tulpar VE 1.31.0 or later.

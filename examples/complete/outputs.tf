@@ -7,3 +7,8 @@ output "cache" {
   description = "The cache's address."
   value       = tulpar_container.cache.network.ip
 }
+
+output "backup_policy" {
+  description = "The policy copying the shop's backups (none unless var.backup)."
+  value       = var.backup ? tulpar_backup_policy.shop[0].id : null
+}

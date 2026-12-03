@@ -51,3 +51,9 @@ variable "start" {
   description = "Run the guests once made (false: made and left stopped)."
   default     = true
 }
+
+variable "backup" {
+  type        = bool
+  description = "Copy the shop's backups off its node (Tulpar 1.32+, the site licence's function backup, the component «Backup» on)."
+  default     = false
+}
