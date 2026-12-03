@@ -114,7 +114,7 @@ func (r *rulesResource) Schema(_ context.Context, _ resource.SchemaRequest, resp
 					"notice", "info", "debug")}},
 			"comment": schema.StringAttribute{Optional: true, Validators: comment(true),
 				MarkdownDescription: "One line of up to 200 characters."},
-			"enable": schema.BoolAttribute{Optional: true, Computed: true, Default: booldefault.StaticBool(true)},
+			"enable": schema.BoolAttribute{Optional: true, Computed: true, Default: booldefault.StaticBool(true), MarkdownDescription: "The rule acts (default); false — kept, off."},
 		}}}
 	attrs["platform"] = schema.BoolAttribute{Optional: true, Computed: true, Validators: []validator.Bool{onlyTrue{}},
 		PlanModifiers: []planmodifier.Bool{boolplanmodifier.UseStateForUnknown()},

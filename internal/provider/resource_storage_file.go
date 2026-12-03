@@ -74,9 +74,9 @@ func (r *storageFileResource) Schema(_ context.Context, _ resource.SchemaRequest
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{Computed: true, PlanModifiers: keepID,
 				MarkdownDescription: "`c1/evi01/local/iso/debian-13.iso`."},
-			"cluster": schema.StringAttribute{Required: true, PlanModifiers: replace},
-			"node":    schema.StringAttribute{Required: true, PlanModifiers: replace},
-			"storage": schema.StringAttribute{Required: true, PlanModifiers: replace},
+			"cluster": schema.StringAttribute{Required: true, PlanModifiers: replace, MarkdownDescription: "The cluster: `c1`."},
+			"node":    schema.StringAttribute{Required: true, PlanModifiers: replace, MarkdownDescription: "The node: `evi01`."},
+			"storage": schema.StringAttribute{Required: true, PlanModifiers: replace, MarkdownDescription: "The node's storage: `local`."},
 			"content": schema.StringAttribute{Required: true, PlanModifiers: replace,
 				MarkdownDescription: "`iso`, `vztmpl` (a container template) or `import` (a disk image).",
 				Validators:          []validator.String{stringvalidator.OneOf("iso", "vztmpl", "import")}},

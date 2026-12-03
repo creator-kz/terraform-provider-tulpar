@@ -107,7 +107,7 @@ func (r *vmResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *r
 			"disks.",
 		Attributes: map[string]schema.Attribute{
 			"id":      schema.StringAttribute{Computed: true, PlanModifiers: keepID, MarkdownDescription: "`c1/101`."},
-			"cluster": schema.StringAttribute{Required: true, PlanModifiers: replace},
+			"cluster": schema.StringAttribute{Required: true, PlanModifiers: replace, MarkdownDescription: "The cluster: `c1`."},
 			"vmid": schema.Int64Attribute{Optional: true, Computed: true, MarkdownDescription: "Its number; left out — " +
 				"the cluster's next.", Validators: []validator.Int64{int64validator.Between(100, 999999999)},
 				PlanModifiers: []planmodifier.Int64{int64planmodifier.RequiresReplace(),
@@ -190,12 +190,12 @@ func (r *vmResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *r
 				Validators: []validator.List{listvalidator.SizeAtLeast(1)},
 				NestedObject: schema.NestedAttributeObject{Attributes: map[string]schema.Attribute{
 					"bridge": schema.StringAttribute{Required: true, MarkdownDescription: "A bridge or a VNet."},
-					"vlan": schema.Int64Attribute{Optional: true, Validators: []validator.Int64{
+					"vlan": schema.Int64Attribute{Optional: true, MarkdownDescription: "Its VLAN tag on the bridge.", Validators: []validator.Int64{
 						int64validator.Between(1, 4094)}},
 					"model":     elemStr("`virtio` (default), `e1000`, `vmxnet3`, `rtl8139`."),
 					"mac":       elemStr("Its MAC, upper case; left out — EVI's."),
 					"firewall":  elemBool("The VM's firewall on this adapter."),
-					"mtu":       schema.Int64Attribute{Optional: true, Validators: []validator.Int64{int64validator.Between(576, 65520)}},
+					"mtu":       schema.Int64Attribute{Optional: true, MarkdownDescription: "Its MTU (576–65520); left out — the bridge's.", Validators: []validator.Int64{int64validator.Between(576, 65520)}},
 					"rate":      schema.Float64Attribute{Optional: true, MarkdownDescription: "A rate limit, MB/s."},
 					"link_down": elemBool("The link is down."),
 				}}},
@@ -203,18 +203,18 @@ func (r *vmResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *r
 				MarkdownDescription: "Cloud-init (takes effect at the next start). The password is written only: " +
 					"Terraform keeps what it wrote in the state (sensitive).",
 				Attributes: map[string]schema.Attribute{
-					"user": schema.StringAttribute{Optional: true},
-					"ssh_keys": schema.ListAttribute{ElementType: types.StringType, Optional: true,
+					"user": schema.StringAttribute{Optional: true, MarkdownDescription: "The user cloud-init makes."},
+					"ssh_keys": schema.ListAttribute{ElementType: types.StringType, Optional: true, MarkdownDescription: "Its SSH public keys.",
 						Validators: []validator.List{listvalidator.SizeAtLeast(1)}},
-					"password": schema.StringAttribute{Optional: true, Sensitive: true},
+					"password": schema.StringAttribute{Optional: true, Sensitive: true, MarkdownDescription: "Its password (written only)."},
 					"ip": schema.ListNestedAttribute{Optional: true, MarkdownDescription: "`ip[i]` is the address of " +
 						"`netI`.", NestedObject: schema.NestedAttributeObject{Attributes: map[string]schema.Attribute{
 						"address": schema.StringAttribute{Optional: true, MarkdownDescription: "`dhcp` or " +
 							"`10.0.0.5/24`; left out — none."},
-						"gateway": schema.StringAttribute{Optional: true}}}},
-					"nameserver": schema.ListAttribute{ElementType: types.StringType, Optional: true,
+						"gateway": schema.StringAttribute{Optional: true, MarkdownDescription: "The gateway of a static address."}}}},
+					"nameserver": schema.ListAttribute{ElementType: types.StringType, Optional: true, MarkdownDescription: "DNS servers.",
 						Validators: []validator.List{listvalidator.SizeAtLeast(1)}},
-					"searchdomain": schema.ListAttribute{ElementType: types.StringType, Optional: true,
+					"searchdomain": schema.ListAttribute{ElementType: types.StringType, Optional: true, MarkdownDescription: "DNS search domains.",
 						Validators: []validator.List{listvalidator.SizeAtLeast(1)}},
 				}},
 			"started": schema.BoolAttribute{Optional: true, Computed: true, Default: booldefault.StaticBool(true),

@@ -58,7 +58,7 @@ func (r *zoneResource) Schema(_ context.Context, _ resource.SchemaRequest, resp 
 			"cluster at a time. The default zone and the zones the seed makes are not changed here.",
 		Attributes: map[string]schema.Attribute{
 			"id":      schema.StringAttribute{Computed: true, PlanModifiers: keepID, MarkdownDescription: "`c1/zone1`."},
-			"cluster": schema.StringAttribute{Required: true, PlanModifiers: replace},
+			"cluster": schema.StringAttribute{Required: true, PlanModifiers: replace, MarkdownDescription: "The cluster: `c1`."},
 			"zone": schema.StringAttribute{Required: true, PlanModifiers: replace,
 				MarkdownDescription: "Up to 8 lower-case Latin letters and digits, a letter first.",
 				Validators: []validator.String{stringvalidator.RegexMatches(sdnIDRE,

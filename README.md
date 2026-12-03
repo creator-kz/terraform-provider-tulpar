@@ -23,9 +23,13 @@ provider "tulpar" {
 }
 ```
 
-The documents of the provider are in [docs/](docs/); the IaC guide of Tulpar (installation from a registry or from
-the mirror of a closed site, roles by task, state, pipelines, import of an existing site) ships with Tulpar in three
-languages (`IAC.md`).
+The documents of the provider are in [docs/](docs/) — every resource and data source with its example and import,
+and the guides: [getting started](docs/guides/getting-started.md), [closed sites](docs/guides/closed-sites.md) (the
+provider from Tulpar's mirror) and [compatibility](docs/guides/compatibility.md). [examples/complete](examples/complete)
+is a small project on a site — a pool, a folder and a tag, an SDN network, a firewall group, two web VMs kept apart by
+DRS and under HA, a cache in a container — which the acceptance tests apply, plan again without changes and destroy.
+The IaC guide of Tulpar (installation from a registry or from the mirror of a closed site, roles by task, state,
+environments, import of an existing site, pipelines, secrets) ships with Tulpar in three languages (`IAC.md`).
 
 ## Compatibility
 
@@ -39,12 +43,20 @@ languages (`IAC.md`).
 make build                 # go build
 make test                  # unit tests (a fake API on httptest)
 make lint                  # go vet and staticcheck
-make docs                  # documents from the schemas and examples (tfplugindocs)
+make docs                  # documents from the schemas, examples and templates (tfplugindocs)
+make docs-check            # the documents are what make docs makes (CI)
 TF_ACC=1 make testacc      # acceptance tests against the Tulpar API named by TULPAR_API/APP/SECRET/CA
 ```
 
 Acceptance tests need a Tulpar API: Tulpar's `tests/iac/fake_site.py` serves the real API over a fake EVI on
 127.0.0.1 and writes the variables to `env.sh`; Tulpar's lab runs the same tests against pve-sim.
+
+## Releases
+
+A tag `vX.Y.Z` builds the release (`.goreleaser.yml`): the archives for Linux, Windows, macOS and FreeBSD, their
+`SHA256SUMS` signed with the release key (the repository's secrets `GPG_PRIVATE_KEY` and `PASSPHRASE`) and the registry
+manifest. The OpenTofu and Terraform registries take the release from GitHub; [CHANGELOG.md](CHANGELOG.md) says what
+each release brings.
 
 ## Licence
 

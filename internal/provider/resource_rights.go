@@ -62,9 +62,9 @@ func (r *roleResource) Schema(_ context.Context, _ resource.SchemaRequest, resp 
 		MarkdownDescription: "A role of the platform: a set of privileges (the data source `tulpar_privileges` lists " +
 			"them) a binding grants in a scope. Built-in roles are not changed.",
 		Attributes: map[string]schema.Attribute{
-			"id":    schema.StringAttribute{Computed: true, PlanModifiers: keepID},
-			"name":  schema.StringAttribute{Required: true, PlanModifiers: replace},
-			"title": schema.StringAttribute{Optional: true, Computed: true, Default: stringdefault.StaticString("")},
+			"id":    schema.StringAttribute{Computed: true, PlanModifiers: keepID, MarkdownDescription: "Its name."},
+			"name":  schema.StringAttribute{Required: true, PlanModifiers: replace, MarkdownDescription: "The role's name: `Ops`."},
+			"title": schema.StringAttribute{Optional: true, Computed: true, Default: stringdefault.StaticString(""), MarkdownDescription: "What people read."},
 			"privileges": schema.SetAttribute{Required: true, ElementType: types.StringType,
 				MarkdownDescription: "Operations' privileges (`vm.power.start`) or the console's groups (`vm.power`)."},
 		},
@@ -197,13 +197,13 @@ func (r *bindingResource) Schema(_ context.Context, _ resource.SchemaRequest, re
 			"id": schema.StringAttribute{Computed: true, PlanModifiers: keepID, MarkdownDescription: "«b-…»."},
 			"subject": schema.StringAttribute{Required: true, PlanModifiers: replace,
 				MarkdownDescription: "`user:ivan@corp`, `group:ops@corp`, `app:terraform`."},
-			"role": schema.StringAttribute{Required: true, PlanModifiers: replace},
+			"role": schema.StringAttribute{Required: true, PlanModifiers: replace, MarkdownDescription: "The role it grants."},
 			"scope": schema.StringAttribute{Optional: true, Computed: true, Default: stringdefault.StaticString("/"),
 				PlanModifiers: replace,
 				MarkdownDescription: "`/`, `/cluster/c1`, `/site/almaty`, `/pool/c1/prod`, `/folder/12`, `/tag/web`, " +
 					"`/vm/c1/101`, `/node/evi01`."},
 			"note": schema.StringAttribute{Optional: true, Computed: true, Default: stringdefault.StaticString(""),
-				PlanModifiers: replace},
+				PlanModifiers: replace, MarkdownDescription: "Why it was granted."},
 		},
 	}
 }
@@ -312,8 +312,8 @@ func (r *appResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *
 			"rights are bindings (`tulpar_binding` with subject `app:<name>`). The secret is shown once — it is kept " +
 			"in the state (sensitive): keep the state encrypted.",
 		Attributes: map[string]schema.Attribute{
-			"id": schema.StringAttribute{Computed: true, PlanModifiers: keepID},
-			"name": schema.StringAttribute{Required: true, PlanModifiers: replace,
+			"id": schema.StringAttribute{Computed: true, PlanModifiers: keepID, MarkdownDescription: "Its name."},
+			"name": schema.StringAttribute{Required: true, PlanModifiers: replace, MarkdownDescription: "The application's name, as it signs in.",
 				Validators: []validator.String{stringvalidator.RegexMatches(regexp.MustCompile(`^[a-z][a-z0-9_-]{1,31}$`),
 					"2–32 lower-case Latin letters, digits, _ and -, from a letter")}},
 			"title": schema.StringAttribute{Optional: true, Computed: true, PlanModifiers: keepID,
@@ -322,7 +322,7 @@ func (r *appResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *
 			"allow": schema.SetAttribute{Optional: true, Computed: true, ElementType: types.StringType,
 				PlanModifiers:       []planmodifier.Set{setplanmodifier.UseStateForUnknown()},
 				MarkdownDescription: "The addresses or networks it may call from; none — any."},
-			"disabled": schema.BoolAttribute{Optional: true, Computed: true, Default: booldefault.StaticBool(false)},
+			"disabled": schema.BoolAttribute{Optional: true, Computed: true, Default: booldefault.StaticBool(false), MarkdownDescription: "It cannot sign in."},
 			"certificate": schema.StringAttribute{Optional: true,
 				MarkdownDescription: "Its client certificate (PEM, by the site's CA): when bound, the application signs " +
 					"in with it and its secret."},
@@ -554,12 +554,12 @@ func (r *subscriptionResource) Schema(_ context.Context, _ resource.SchemaReques
 		MarkdownDescription: "A webhook of the API's events, owned by the application the provider signs in as. Its " +
 			"secret signs the deliveries (HMAC); it is shown once and kept in the state (sensitive).",
 		Attributes: map[string]schema.Attribute{
-			"id":  schema.StringAttribute{Computed: true, PlanModifiers: keepID},
+			"id":  schema.StringAttribute{Computed: true, PlanModifiers: keepID, MarkdownDescription: "The subscription's id."},
 			"url": schema.StringAttribute{Required: true, PlanModifiers: replace, MarkdownDescription: "https only."},
 			"types": schema.SetAttribute{Optional: true, Computed: true, ElementType: types.StringType,
 				PlanModifiers:       []planmodifier.Set{setplanmodifier.RequiresReplace(), setplanmodifier.UseStateForUnknown()},
 				MarkdownDescription: "The events: `vm.*`, `task.*`, `alert.*` …; none — every event."},
-			"secret": schema.StringAttribute{Computed: true, Sensitive: true, PlanModifiers: keepID},
+			"secret": schema.StringAttribute{Computed: true, Sensitive: true, PlanModifiers: keepID, MarkdownDescription: "The key of the deliveries' HMAC signatures."},
 			"state":  schema.StringAttribute{Computed: true, MarkdownDescription: "`active` or `suspended`."},
 		},
 	}

@@ -189,9 +189,9 @@ func (r *tagResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *
 		MarkdownDescription: "The colour of a tag in the console. Guests carry tags by their own `tags`; deleting this " +
 			"resource forgets the colour only, the guests keep the tag.",
 		Attributes: map[string]schema.Attribute{
-			"id": schema.StringAttribute{Computed: true,
+			"id": schema.StringAttribute{Computed: true, MarkdownDescription: "Its name.",
 				PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()}},
-			"name": schema.StringAttribute{Required: true,
+			"name": schema.StringAttribute{Required: true, MarkdownDescription: "The tag, as guests carry it.",
 				PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplace()},
 				Validators: []validator.String{stringvalidator.RegexMatches(regexp.MustCompile(`^[a-z0-9_][a-z0-9_.+-]{0,63}$`),
 					"lower-case Latin letters, digits and _ . + - (up to 64)")}},

@@ -47,13 +47,13 @@ func (r *aliasResource) Schema(_ context.Context, _ resource.SchemaRequest, resp
 			"and `dest`.",
 		Attributes: map[string]schema.Attribute{
 			"id":      schema.StringAttribute{Computed: true, PlanModifiers: keepID, MarkdownDescription: "`c1/dns`."},
-			"cluster": schema.StringAttribute{Required: true, PlanModifiers: replace},
+			"cluster": schema.StringAttribute{Required: true, PlanModifiers: replace, MarkdownDescription: "The cluster: `c1`."},
 			"name": schema.StringAttribute{Required: true, PlanModifiers: replace,
 				MarkdownDescription: "A Latin letter, then letters, digits, `-` and `_` (up to 64).",
 				Validators: []validator.String{stringvalidator.RegexMatches(setNameRE,
 					"must be a Latin letter, then letters, digits, - and _ (up to 64)")}},
 			"cidr": schema.StringAttribute{Required: true, MarkdownDescription: "`10.0.0.53` or `10.0.0.0/24`."},
-			"comment": schema.StringAttribute{Optional: true, Computed: true, Default: stringdefault.StaticString(""),
+			"comment": schema.StringAttribute{Optional: true, Computed: true, Default: stringdefault.StaticString(""), MarkdownDescription: "A comment, one line.",
 				Validators: comment(false)},
 		},
 	}

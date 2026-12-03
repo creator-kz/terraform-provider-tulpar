@@ -58,7 +58,7 @@ func (r *reservationResource) Schema(_ context.Context, _ resource.SchemaRequest
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{Computed: true, PlanModifiers: keepID,
 				MarkdownDescription: "`seg-a/10.250.0.50`."},
-			"segment": schema.StringAttribute{Required: true, PlanModifiers: replace},
+			"segment": schema.StringAttribute{Required: true, PlanModifiers: replace, MarkdownDescription: "The IPAM segment."},
 			"ip": schema.StringAttribute{Required: true, PlanModifiers: replace,
 				MarkdownDescription: "An IPv4 address of the segment (not its gateway)."},
 			"name": schema.StringAttribute{Required: true, PlanModifiers: replace,

@@ -56,7 +56,7 @@ func (r *vnetResource) Schema(_ context.Context, _ resource.SchemaRequest, resp 
 			"IPAM's segments are not changed here.",
 		Attributes: map[string]schema.Attribute{
 			"id":      schema.StringAttribute{Computed: true, PlanModifiers: keepID, MarkdownDescription: "`c1/vnet1`."},
-			"cluster": schema.StringAttribute{Required: true, PlanModifiers: replace},
+			"cluster": schema.StringAttribute{Required: true, PlanModifiers: replace, MarkdownDescription: "The cluster: `c1`."},
 			"vnet": schema.StringAttribute{Required: true, PlanModifiers: replace,
 				MarkdownDescription: "Up to 8 lower-case Latin letters and digits, a letter first.",
 				Validators: []validator.String{stringvalidator.RegexMatches(sdnIDRE,

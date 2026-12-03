@@ -26,6 +26,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/hashicorp/terraform-plugin-log/tflog"
 )
 
 // Config is how the provider reaches the API.
@@ -38,6 +40,7 @@ type Config struct {
 	ClientKeyFile  string
 	RequestTimeout time.Duration // one request; 0 — 60s
 	Retries        int           // of a request refused for load (429, 503) or lost on the way; negative — none
+	RateWait       time.Duration // the application's rate (429) waited out before it uses up retries; 0 — 10 min
 	UserAgent      string
 
 	// for tests: how a pause passes and how a key is made (nil — time and random)
@@ -225,10 +228,15 @@ func (c *Client) Do(ctx context.Context, req Request) (*Response, error) {
 	}
 	target := c.url(req.Path, req.Query)
 	attempts := max(c.cfg.Retries, 0) + 1
+	rateWait := c.cfg.RateWait
+	if rateWait <= 0 {
+		rateWait = 10 * time.Minute
+	}
 	var last error
+	var waited time.Duration // the application's rate waited out so far
 	for attempt := 0; attempt < attempts; attempt++ {
-		if attempt > 0 {
-			if err := c.sleep(ctx, pauseOf(last, attempt-1)); err != nil {
+		if last != nil {
+			if err := c.sleep(ctx, pauseOf(last, max(attempt-1, 0))); err != nil {
 				return nil, err
 			}
 		}
@@ -275,8 +283,16 @@ func (c *Client) Do(ctx context.Context, req Request) (*Response, error) {
 		if req.Once {
 			hc = c.once
 		}
+		started := time.Now()
 		resp, err := hc.Do(hreq)
+		logged := map[string]any{"method": method, "path": req.Path, "attempt": attempt + 1,
+			"duration_ms": time.Since(started).Milliseconds()}
+		if key != "" {
+			logged["idempotency_key"] = key
+		}
 		if err != nil {
+			logged["error"] = err.Error()
+			tflog.Debug(ctx, "tulpar API call", logged)
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
 			}
@@ -286,6 +302,8 @@ func (c *Client) Do(ctx context.Context, req Request) (*Response, error) {
 			}
 			continue // a read, or a change under its key: repeating it is safe
 		}
+		logged["status"] = resp.StatusCode
+		tflog.Debug(ctx, "tulpar API call", logged) // never the Authorization header nor a body: no secret in the log
 		data, err := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
 		_ = resp.Body.Close()
 		if err != nil {
@@ -298,7 +316,12 @@ func (c *Client) Do(ctx context.Context, req Request) (*Response, error) {
 		if resp.StatusCode >= 400 {
 			apiErr := problemOf(method, req.Path, resp, data)
 			if apiErr.retryable() {
-				last = &wait{apiErr, retryAfter(resp.Header, attempt)}
+				pause := retryAfter(resp.Header, attempt)
+				last = &wait{apiErr, pause}
+				if apiErr.rate() && waited+pause <= rateWait {
+					waited += pause
+					attempt-- // the application's rate: waited out, the retries are kept
+				}
 				continue
 			}
 			return nil, apiErr

@@ -4,6 +4,7 @@
 package client
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -26,6 +27,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/hashicorp/terraform-plugin-log/tflogtest"
 )
 
 // site is an httptest TLS server whose CA file the client trusts; handler answers every request.
@@ -430,5 +433,93 @@ func TestAnUploadRefusedForNowIsSentAgainWhole(t *testing.T) {
 	}
 	if fmt.Sprint(got) != "[the file 8 the file 8]" {
 		t.Fatalf("%q", got)
+	}
+}
+
+// limited answers 429 with the code and Retry-After given for the first `times` calls, then 200.
+func limited(t *testing.T, code, after string, times int, calls *int) (*httptest.Server, string) {
+	return site(t, func(w http.ResponseWriter, r *http.Request) {
+		*calls++
+		if times < 0 || *calls <= times {
+			w.Header().Set("Retry-After", after)
+			w.Header().Set("Content-Type", "application/problem+json")
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = w.Write([]byte(`{"type": "urn:tulpar:problem:` + code + `", "title": "wait", "status": 429}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{}`))
+	})
+}
+
+// TestTheApplicationsRateIsWaitedOut: the application's rate (and its tasks at once) is waited out as the API says,
+// without using up the retries — a large apply makes more changes a minute than the API takes.
+func TestTheApplicationsRateIsWaitedOut(t *testing.T) {
+	for _, code := range []string{"rate-limited", "too-many-tasks"} {
+		calls := 0
+		srv, ca := limited(t, code, "1", 8, &calls)
+		p := &pauses{}
+		if _, err := newClient(t, srv, ca, p).Do(context.Background(), Request{Method: "POST", Path: "/vms",
+			Body: map[string]any{}}); err != nil {
+			t.Fatalf("%s: %v (retries 3, 8 answers to wait)", code, err)
+		}
+		if calls != 9 || len(p.got) != 8 || p.got[7] != time.Second {
+			t.Fatalf("%s: %d calls, pauses %v", code, calls, p.got)
+		}
+	}
+}
+
+// TestTheRateIsWaitedOutForAWhileOnly: past RateWait a rate's answer uses up the retries like any other.
+func TestTheRateIsWaitedOutForAWhileOnly(t *testing.T) {
+	calls := 0
+	srv, ca := limited(t, "rate-limited", "1", -1, &calls)
+	cfg := Config{Endpoint: srv.URL, App: "ci", Secret: "s3cret", CAFile: ca, Retries: 2, RateWait: 3 * time.Second,
+		Sleep: (&pauses{}).sleep}
+	c, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = c.Do(context.Background(), Request{Path: "/vms"})
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) || apiErr.Status != http.StatusTooManyRequests || calls != 6 {
+		t.Fatalf("%d calls, %v: 3 waited out, then 1 + 2 retries", calls, err)
+	}
+}
+
+// TestTooManyAttemptsAreNotRepeated: the sign-in's lockout (a wrong secret) says when to come back in minutes — the
+// provider says so at once instead of waiting.
+func TestTooManyAttemptsAreNotRepeated(t *testing.T) {
+	calls := 0
+	srv, ca := limited(t, "too-many-attempts", "300", -1, &calls)
+	p := &pauses{}
+	_, err := newClient(t, srv, ca, p).Do(context.Background(), Request{Path: "/vms"})
+	if err == nil || calls != 1 || len(p.got) != 0 {
+		t.Fatalf("%d calls, pauses %v, %v", calls, p.got, err)
+	}
+}
+
+// TestCallsAreLoggedWithoutTheSecret: with TF_LOG_PROVIDER=DEBUG each call of the API is in Terraform's log — its
+// method, address, answer, key and time — and neither the secret nor the Authorization header is.
+func TestCallsAreLoggedWithoutTheSecret(t *testing.T) {
+	var buf bytes.Buffer
+	ctx := tflogtest.RootLogger(context.Background(), &buf)
+	srv, ca := site(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte(`{"id": "7"}`))
+	})
+	if _, err := newClient(t, srv, ca, &pauses{}).Do(ctx, Request{Method: "POST", Path: "/folders",
+		Body: map[string]string{"name": "a"}, Key: "k-1"}); err != nil {
+		t.Fatal(err)
+	}
+	out := buf.String()
+	for _, want := range []string{`"method":"POST"`, `"path":"/folders"`, `"status":201`, `"idempotency_key":"k-1"`,
+		`"duration_ms":`, `tulpar API call`} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the log lacks %s: %s", want, out)
+		}
+	}
+	for _, never := range []string{"s3cret", "Basic ", base64.StdEncoding.EncodeToString([]byte("ci:s3cret"))} {
+		if strings.Contains(out, never) {
+			t.Errorf("the log holds %q: %s", never, out)
+		}
 	}
 }

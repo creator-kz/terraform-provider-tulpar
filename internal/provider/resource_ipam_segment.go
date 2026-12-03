@@ -66,7 +66,7 @@ func (r *segmentResource) Schema(_ context.Context, _ resource.SchemaRequest, re
 				MarkdownDescription: "Its name — the VNet's: up to 8 lower-case Latin letters and digits, a letter first.",
 				Validators: []validator.String{stringvalidator.RegexMatches(sdnIDRE,
 					"must be up to 8 lower-case Latin letters and digits, a letter first")}},
-			"pool": schema.StringAttribute{Required: true, PlanModifiers: replace},
+			"pool": schema.StringAttribute{Required: true, PlanModifiers: replace, MarkdownDescription: "The IPAM pool it is allocated from."},
 			"tenant": schema.StringAttribute{Optional: true, PlanModifiers: replace,
 				MarkdownDescription: "Its tenant — a zone with a VRF of its own (made with its first segment, removed " +
 					"with its last); left out — the fabric's shared zone.",

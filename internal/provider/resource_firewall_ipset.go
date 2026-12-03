@@ -71,7 +71,8 @@ func (r *ipsetResource) Schema(_ context.Context, _ resource.SchemaRequest, resp
 		Validators: []validator.String{stringvalidator.RegexMatches(setNameRE,
 			"must be a Latin letter, then letters, digits, - and _ (up to 64)")}}
 	attrs["comment"] = schema.StringAttribute{Optional: true, Computed: true, Default: stringdefault.StaticString(""),
-		Validators: comment(false)}
+		MarkdownDescription: "A comment, one line.",
+		Validators:          comment(false)}
 	// no defaults inside a set's elements: the framework could not pair a configured element with its planned one
 	attrs["entry"] = schema.SetNestedAttribute{Optional: true, Computed: true,
 		PlanModifiers:       []planmodifier.Set{setplanmodifier.UseStateForUnknown()},

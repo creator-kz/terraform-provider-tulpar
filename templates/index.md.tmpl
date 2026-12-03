@@ -1,0 +1,46 @@
+---
+page_title: "Provider: Tulpar VE"
+description: |-
+  The Tulpar VE provider describes a site of Tulpar VE as code through Tulpar's integration API.
+---
+
+# Tulpar VE Provider
+
+The provider describes a site of Tulpar VE as code: VMs and containers, images in storages, SDN zones, VNets and
+subnets, the fabric IPAM, the firewall, HA, availability groups, DRS, node networks, resource pools, folders, tags,
+roles, bindings, API applications and event subscriptions. It works with OpenTofu 1.6 or later and Terraform 1.5 or
+later and talks only to Tulpar's integration API (`/api/v1` on port 8444 of the console's address) as an
+application of Tulpar: what the application's role allows at its scopes is what the provider can do.
+
+## Example Usage
+
+{{ tffile "examples/provider/provider.tf" }}
+
+## Authentication
+
+Create an application in the console (Security → API applications) with a role at the scopes it manages — a role of
+its own that holds only the privileges its resources need is the safe choice. The provider authenticates as the
+application with its secret (`TULPAR_SECRET`) and, when a certificate is bound to the application, with its client
+certificate. The console's certificate is checked against the site's CA (`ca_file`, `TULPAR_CA`).
+
+## How changes are made
+
+* Each change carries an `Idempotency-Key`: a request lost on the way is repeated and the API answers it once.
+  Requests refused for load (429, 503) are repeated after the time the API asks for.
+* Each change of an object carries the ETag the provider read (`If-Match`). An object changed meanwhile — in the
+  console, by another pipeline — refuses the change with «changed since it was read… Run plan again»: the next plan
+  shows what changed.
+* Long actions (making a VM, a migration, an apply of the network) are tasks of the API; the provider waits for them
+  and shows the tail of a failed task's log.
+* Applies of SDN, of the fabric IPAM and of a node's network run one at a time for a cluster or a node: several such
+  resources in one apply wait for each other.
+* Secrets the API shows once (an application's secret, a subscription's secret) and a VM's cloud-init password are kept
+  in the state as sensitive values: keep the state encrypted.
+
+## Guides
+
+* [Getting started](guides/getting-started.md)
+* [Closed sites: the provider from Tulpar's mirror](guides/closed-sites.md)
+* [Compatibility](guides/compatibility.md)
+
+{{ .SchemaMarkdown | trimspace }}

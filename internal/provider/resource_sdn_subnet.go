@@ -58,8 +58,8 @@ func (r *subnetResource) Schema(_ context.Context, _ resource.SchemaRequest, res
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{Computed: true, PlanModifiers: keepID,
 				MarkdownDescription: "`c1/vnet1/10.10.0.0/24`."},
-			"cluster": schema.StringAttribute{Required: true, PlanModifiers: replace},
-			"vnet":    schema.StringAttribute{Required: true, PlanModifiers: replace},
+			"cluster": schema.StringAttribute{Required: true, PlanModifiers: replace, MarkdownDescription: "The cluster: `c1`."},
+			"vnet":    schema.StringAttribute{Required: true, PlanModifiers: replace, MarkdownDescription: "Its VNet."},
 			"cidr": schema.StringAttribute{Required: true, PlanModifiers: replace,
 				MarkdownDescription: "The network: `10.10.0.0/24` (its address, not a host's)."},
 			"gateway": schema.StringAttribute{Optional: true, MarkdownDescription: "A host address inside it."},

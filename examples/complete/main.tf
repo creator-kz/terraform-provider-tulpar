@@ -1,0 +1,143 @@
+# A small shop on Tulpar VE: its own pool, folder and tag; its network (an SDN VLAN zone, a VNet and a subnet); two
+# web VMs from a cloud image set up by cloud-init, kept on different nodes by DRS, the first under HA; a cache in a
+# container; the web servers' firewall as a security group.
+
+locals {
+  gateway = cidrhost(var.network, 1)
+  prefix  = split("/", var.network)[1]
+}
+
+resource "tulpar_tag" "shop" {
+  name  = "shop"
+  color = "#27ae60"
+}
+
+resource "tulpar_folder" "shop" {
+  name = "Shop"
+}
+
+resource "tulpar_pool" "shop" {
+  cluster  = var.cluster
+  name     = "shop"
+  title    = "The shop"
+  priority = "normal"
+  quota = {
+    vcpus      = 16
+    memory_gib = 32
+    guests     = 10
+  }
+}
+
+# The network
+
+resource "tulpar_sdn_zone" "shop" {
+  cluster = var.cluster
+  zone    = "shop"
+  type    = "vlan"
+  bridge  = var.uplink
+}
+
+resource "tulpar_sdn_vnet" "shop" {
+  cluster = var.cluster
+  vnet    = "shopnet"
+  zone    = tulpar_sdn_zone.shop.zone
+  tag     = var.vlan
+  alias   = "The shop"
+}
+
+resource "tulpar_sdn_subnet" "shop" {
+  cluster = var.cluster
+  vnet    = tulpar_sdn_vnet.shop.vnet
+  cidr    = var.network
+  gateway = local.gateway
+  snat    = true
+}
+
+# The web servers' firewall
+
+resource "tulpar_firewall_security_group" "web" {
+  cluster = var.cluster
+  name    = "shopweb"
+  comment = "The shop's web servers"
+}
+
+resource "tulpar_firewall_rules" "web_group" {
+  scope   = "group"
+  cluster = var.cluster
+  group   = tulpar_firewall_security_group.web.name
+  rule = [
+    { type = "in", action = "ACCEPT", proto = "tcp", dport = "80,443", comment = "HTTP and HTTPS" },
+    { type = "in", action = "ACCEPT", proto = "tcp", dport = "22", source = var.network, comment = "SSH from the shop" },
+  ]
+}
+
+# The web VMs
+
+resource "tulpar_vm" "web" {
+  count     = 2
+  cluster   = var.cluster
+  node      = var.node
+  name      = "shop-web-${count.index + 1}"
+  cores     = 2
+  memory    = 2048
+  pool      = tulpar_pool.shop.name
+  folder_id = tonumber(tulpar_folder.shop.id)
+  tags      = [tulpar_tag.shop.name, "web"]
+
+  source  = { image = { volid = var.image, storage = var.storage } }
+  disk    = [{ interface = "scsi0", size_gib = 20 }]
+  network = [{ bridge = tulpar_sdn_vnet.shop.vnet, firewall = true }]
+  cloud_init = {
+    user     = "ops"
+    ssh_keys = [var.ssh_key]
+    ip       = [{ address = "${cidrhost(var.network, 11 + count.index)}/${local.prefix}", gateway = local.gateway }]
+  }
+
+  depends_on = [tulpar_sdn_subnet.shop]
+}
+
+resource "tulpar_firewall_rules" "web" {
+  count   = 2
+  scope   = "vm"
+  cluster = var.cluster
+  vmid    = tulpar_vm.web[count.index].vmid
+  rule = [
+    { type = "group", group = tulpar_firewall_security_group.web.name },
+  ]
+}
+
+resource "tulpar_drs_rule" "web_apart" {
+  cluster = var.cluster
+  name    = "shop-web-apart"
+  type    = "apart"
+  guests  = tulpar_vm.web[*].vmid
+}
+
+resource "tulpar_ha" "web" {
+  cluster     = var.cluster
+  vmid        = tulpar_vm.web[0].vmid
+  max_restart = 2
+}
+
+# The cache
+
+resource "tulpar_container" "cache" {
+  cluster    = var.cluster
+  node       = var.node
+  name       = "shop-cache"
+  ostemplate = var.container_template
+  storage    = var.storage
+  size_gib   = 8
+  memory     = 1024
+  pool       = tulpar_pool.shop.name
+  tags       = [tulpar_tag.shop.name]
+  ssh_keys   = [var.ssh_key]
+
+  network = {
+    bridge = tulpar_sdn_vnet.shop.vnet
+    ip     = "${cidrhost(var.network, 20)}/${local.prefix}"
+    gw     = local.gateway
+  }
+
+  depends_on = [tulpar_sdn_subnet.shop]
+}

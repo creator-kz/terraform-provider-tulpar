@@ -36,8 +36,16 @@ func (e *APIError) Error() string {
 
 // retryable: the API asks to come back (load, its service restarting, the same key still running).
 func (e *APIError) retryable() bool {
+	if e.Code == "too-many-attempts" || e.Code == "too-many-streams" {
+		return false // a lockout of the sign-in (a wrong secret) or a limit of streams: waiting does not help
+	}
 	return e.Status == http.StatusTooManyRequests || e.Status == http.StatusServiceUnavailable ||
 		e.Code == "idempotency-in-progress"
+}
+
+// rate is the application's own pace (its changes or reads a minute, its tasks at once): waited out as the API says.
+func (e *APIError) rate() bool {
+	return e.Status == http.StatusTooManyRequests && (e.Code == "rate-limited" || e.Code == "too-many-tasks")
 }
 
 func problemOf(method, path string, resp *http.Response, data []byte) *APIError {

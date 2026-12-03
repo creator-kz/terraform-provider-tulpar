@@ -45,12 +45,12 @@ func (r *secGroupResource) Schema(_ context.Context, _ resource.SchemaRequest, r
 			"`group` applies. Its rules are a `tulpar_firewall_rules` with scope `group`; a group is deleted empty.",
 		Attributes: map[string]schema.Attribute{
 			"id":      schema.StringAttribute{Computed: true, PlanModifiers: keepID, MarkdownDescription: "`c1/web`."},
-			"cluster": schema.StringAttribute{Required: true, PlanModifiers: replace},
+			"cluster": schema.StringAttribute{Required: true, PlanModifiers: replace, MarkdownDescription: "The cluster: `c1`."},
 			"name": schema.StringAttribute{Required: true, PlanModifiers: replace,
 				MarkdownDescription: "2–18 characters: a Latin letter, then letters, digits, `-` and `_`.",
 				Validators: []validator.String{stringvalidator.RegexMatches(groupNameRE,
 					"must be 2–18 characters: a Latin letter, then letters, digits, - and _")}},
-			"comment": schema.StringAttribute{Optional: true, Computed: true, Default: stringdefault.StaticString(""),
+			"comment": schema.StringAttribute{Optional: true, Computed: true, Default: stringdefault.StaticString(""), MarkdownDescription: "A comment, one line.",
 				Validators: comment(false)},
 		},
 	}

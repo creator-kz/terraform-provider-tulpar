@@ -64,7 +64,7 @@ func (r *poolResource) Schema(_ context.Context, _ resource.SchemaRequest, resp 
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{Computed: true, MarkdownDescription: "«cluster/name».",
 				PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()}},
-			"cluster": schema.StringAttribute{Required: true, PlanModifiers: replace},
+			"cluster": schema.StringAttribute{Required: true, PlanModifiers: replace, MarkdownDescription: "The cluster: `c1`."},
 			"name": schema.StringAttribute{Required: true, PlanModifiers: replace,
 				MarkdownDescription: "The pool's name; a nested one `parent/child`."},
 			"title": schema.StringAttribute{Optional: true, Computed: true, Default: stringdefault.StaticString(""),
@@ -75,10 +75,10 @@ func (r *poolResource) Schema(_ context.Context, _ resource.SchemaRequest, resp 
 			"quota": schema.SingleNestedAttribute{Optional: true,
 				MarkdownDescription: "Its limits (whole numbers above zero); a limit not given — none.",
 				Attributes: map[string]schema.Attribute{
-					"vcpus":      schema.Int64Attribute{Optional: true},
-					"memory_gib": schema.Int64Attribute{Optional: true},
-					"disk_gib":   schema.Int64Attribute{Optional: true},
-					"guests":     schema.Int64Attribute{Optional: true},
+					"vcpus":      schema.Int64Attribute{Optional: true, MarkdownDescription: "Virtual processors of its guests."},
+					"memory_gib": schema.Int64Attribute{Optional: true, MarkdownDescription: "Memory of its guests, GiB."},
+					"disk_gib":   schema.Int64Attribute{Optional: true, MarkdownDescription: "Disks of its guests, GiB."},
+					"guests":     schema.Int64Attribute{Optional: true, MarkdownDescription: "Guests."},
 				}},
 			"alert_pct": schema.Int64Attribute{Optional: true, Computed: true, Default: int64default.StaticInt64(90),
 				MarkdownDescription: "Above this share of a limit (50…100) the pool raises an alert."},
