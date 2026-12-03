@@ -13,7 +13,7 @@ var bkDriveRE = regexp.MustCompile(`^(auto|/dev/[A-Za-z0-9_./:-]{1,200})$`)
 
 func init() {
 	resources = append(resources, func() resource.Resource {
-		return &backupResource{base: needing("backup"), typeName: "_backup_target", kind: "targets",
+		return &seedResource{base: needing("backup"), typeName: "_backup_target", kind: "targets",
 			title: "the backup target",
 			desc: "A target of the own backup — where copies leave the site: S3, a set of removable USB disks or a " +
 				"tape library (its tapes are kept in media pools). Everything on a target is encrypted with the " +

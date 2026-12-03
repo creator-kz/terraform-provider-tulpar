@@ -11,7 +11,7 @@ import (
 
 func init() {
 	resources = append(resources, func() resource.Resource {
-		return &backupResource{base: needing("backup"), typeName: "_backup_media_pool", kind: "media-pools",
+		return &seedResource{base: needing("backup"), typeName: "_backup_media_pool", kind: "media-pools",
 			title: "the media pool",
 			desc: "A media pool of a tape library: its tapes, how long a media set is kept and when a new set " +
 				"begins. Copy policies write to tapes through a pool. It is not deleted while a copy policy or a " +

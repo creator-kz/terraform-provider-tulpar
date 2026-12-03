@@ -9,7 +9,7 @@ import (
 
 func init() {
 	resources = append(resources, func() resource.Resource {
-		return &backupResource{base: needing("backup"), typeName: "_backup_restore_test", kind: "restore-tests",
+		return &seedResource{base: needing("backup"), typeName: "_backup_restore_test", kind: "restore-tests",
 			title: "the restore test",
 			desc: "A restore test of the own backup: on its schedule it restores guests from a repository, a target or " +
 				"a media pool into new VMs with their network down, starts them, waits for the guest agent and " +

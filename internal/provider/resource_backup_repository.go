@@ -17,7 +17,7 @@ var (
 
 func init() {
 	resources = append(resources, func() resource.Resource {
-		return &backupResource{base: needing("backup"), typeName: "_backup_repository", kind: "repositories",
+		return &seedResource{base: needing("backup"), typeName: "_backup_repository", kind: "repositories",
 			title: "the backup repository",
 			desc: "A backup repository of the own backup: a storage EVI's backup jobs write to (a node's directory, " +
 				"NFS, SMB or an iSCSI/FC LUN), from which the copy policies take the backups further. It is not " +

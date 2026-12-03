@@ -35,7 +35,7 @@ func init() {
 		return bkField{name: name, kind: "int", min: 0, max: 10000, desc: desc}
 	}
 	resources = append(resources, func() resource.Resource {
-		return &backupResource{base: needing("backup"), typeName: "_backup_policy", kind: "policies",
+		return &seedResource{base: needing("backup"), typeName: "_backup_policy", kind: "policies",
 			title: "the copy policy",
 			desc: "A copy policy of the own backup: which backups of EVI's backup repositories go to a target (or a " +
 				"tape media pool), when, and how many are kept there (generations: last, hourly, daily, weekly, " +

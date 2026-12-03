@@ -12,12 +12,17 @@ import (
 	"strings"
 
 	"github.com/hashicorp/terraform-plugin-framework-validators/int64validator"
+	"github.com/hashicorp/terraform-plugin-framework-validators/listvalidator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/boolplanmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64planmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/listplanmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/objectplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
@@ -26,26 +31,33 @@ import (
 	"github.com/creator-kz/terraform-provider-tulpar/internal/client"
 )
 
-// The own backup's objects (Tulpar 1.32, the capability «backup»): repositories, targets, media pools, copy policies
-// and restore tests are entries of the site's seed, each read with the ETag of its settings and written whole
-// (`PUT /backup/{kind}/{name}`, `existing`, `If-Match`). One resource type serves them all, told what its fields
-// are; a secret (an S3 target's key, an SMB repository's password) is a write-only attribute: never in the plan or
-// the state, written by `PUT …/secret` when the resource is made or its version changes.
+// Objects of the site's seed one section of the API keeps (`PUT {prefix}{kind}/{name}`, `existing`, `If-Match`): the
+// own backup's (Tulpar 1.32, the capability «backup»: repositories, targets, media pools, copy policies, restore
+// tests) and VDI's (1.33, «vdi»: pools, farms, applications, station groups, client policies, entitlements). Each is
+// read with the ETag of its settings and written whole. One resource type serves them all, told what its fields are;
+// a field the site fills when it is not given (a default) is optional and computed, kept from the state when the
+// configuration leaves it out. A secret (an S3 target's key, an SMB repository's password) is a write-only
+// attribute: never in the plan or the state, written by `PUT …/secret` when the resource is made or its version
+// changes.
 
 var backupNameRE = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
 
-// bkField is an attribute of a backup object, named as the seed names its field.
+const backupNames = "the repositories, targets, media pools, copy policies and restore tests of the site share one " +
+	"set of names"
+
+// bkField is an attribute of a seed object, named as the seed names its field.
 type bkField struct {
 	name     string
-	kind     string // "string", "int", "bool", "list", "object"
+	kind     string // "string", "int", "bool", "list" (strings), "ints", "object", "objects" (a list of objects)
 	desc     string
 	re       *regexp.Regexp // a string's (and a list's items') pattern
 	reSays   string
-	min, max int64 // an int's bounds; both 0 — none
+	min, max int64 // an int's (and an int list's items') bounds; both 0 — none
 	enum     []string
 	required bool
 	replace  bool
-	sub      []bkField // an object's fields (int, bool, list)
+	computed bool      // the site fills it when it is not given: optional and computed, kept from the state
+	sub      []bkField // an object's fields
 }
 
 // bkSecret is a write-only secret of the objects of one type, written by `PUT /backup/{kind}/{name}/secret`.
@@ -53,26 +65,42 @@ type bkSecret struct {
 	attr, version, onlyType, desc string
 }
 
-type backupResource struct {
+type seedResource struct {
 	base
 	typeName, kind, title, desc string
+	prefix                      string // the section's path: "/backup/" (none given) or "/vdi/"
+	key                         string // the attribute that names the object: "name" (none given) or "to"
+	keyRE                       *regexp.Regexp
+	keyDesc, keySays            string
+	names                       string // which objects share one set of names (said when a name is taken)
+	confirm                     bool   // a deletion confirms the name (`?confirm=<name>`: a VDI pool)
+	noExisting                  bool   // a `PUT` takes no `existing` (an entitlement)
 	fields                      []bkField
 	secret                      *bkSecret
+	check                       func(ctx context.Context, cfg getter, diags *diag.Diagnostics) // more of ValidateConfig
 }
 
 var (
-	_ resource.ResourceWithImportState    = &backupResource{}
-	_ resource.ResourceWithValidateConfig = &backupResource{}
+	_ resource.ResourceWithImportState    = &seedResource{}
+	_ resource.ResourceWithValidateConfig = &seedResource{}
 )
 
-func (r *backupResource) Metadata(_ context.Context, req resource.MetadataRequest, resp *resource.MetadataResponse) {
+func (r *seedResource) keyName() string {
+	if r.key == "" {
+		return "name"
+	}
+	return r.key
+}
+
+func (r *seedResource) Metadata(_ context.Context, req resource.MetadataRequest, resp *resource.MetadataResponse) {
 	resp.TypeName = req.ProviderTypeName + r.typeName
 }
 
 func (f bkField) attribute() schema.Attribute {
-	var pm []planmodifier.String
-	if f.replace {
-		pm = []planmodifier.String{stringplanmodifier.RequiresReplace()}
+	opt, req, comp := !f.required, f.required, f.computed && !f.required
+	desc := f.desc
+	if comp {
+		desc += " Not given — the site's default (kept once read)."
 	}
 	switch f.kind {
 	case "int":
@@ -80,24 +108,55 @@ func (f bkField) attribute() schema.Attribute {
 		if f.min != 0 || f.max != 0 {
 			v = append(v, int64validator.Between(f.min, f.max))
 		}
-		return schema.Int64Attribute{Optional: !f.required, Required: f.required, MarkdownDescription: f.desc,
-			Validators: v}
+		var pm []planmodifier.Int64
+		if comp {
+			pm = append(pm, int64planmodifier.UseStateForUnknown())
+		}
+		return schema.Int64Attribute{Optional: opt, Required: req, Computed: comp, MarkdownDescription: desc,
+			Validators: v, PlanModifiers: pm}
 	case "bool":
-		return schema.BoolAttribute{Optional: !f.required, Required: f.required, MarkdownDescription: f.desc}
-	case "list":
+		var pm []planmodifier.Bool
+		if comp {
+			pm = append(pm, boolplanmodifier.UseStateForUnknown())
+		}
+		return schema.BoolAttribute{Optional: opt, Required: req, Computed: comp, MarkdownDescription: desc,
+			PlanModifiers: pm}
+	case "list", "ints":
 		var v []validator.List
 		if f.re != nil {
 			v = append(v, listItems(f.re, f.reSays))
 		}
-		return schema.ListAttribute{ElementType: types.StringType, Optional: !f.required, Required: f.required,
-			MarkdownDescription: f.desc, Validators: v}
+		if f.kind == "ints" && (f.min != 0 || f.max != 0) {
+			v = append(v, listvalidator.ValueInt64sAre(int64validator.Between(f.min, f.max)))
+		}
+		var pm []planmodifier.List
+		if comp {
+			pm = append(pm, listplanmodifier.UseStateForUnknown())
+		}
+		elem := attr.Type(types.StringType)
+		if f.kind == "ints" {
+			elem = types.Int64Type
+		}
+		return schema.ListAttribute{ElementType: elem, Optional: opt, Required: req, Computed: comp,
+			MarkdownDescription: desc, Validators: v, PlanModifiers: pm}
 	case "object":
 		sub := map[string]schema.Attribute{}
 		for _, s := range f.sub {
 			sub[s.name] = s.attribute()
 		}
-		return schema.SingleNestedAttribute{Optional: !f.required, Required: f.required, MarkdownDescription: f.desc,
-			Attributes: sub}
+		var pm []planmodifier.Object
+		if comp {
+			pm = append(pm, objectplanmodifier.UseStateForUnknown())
+		}
+		return schema.SingleNestedAttribute{Optional: opt, Required: req, Computed: comp, MarkdownDescription: desc,
+			Attributes: sub, PlanModifiers: pm}
+	case "objects":
+		sub := map[string]schema.Attribute{}
+		for _, s := range f.sub {
+			sub[s.name] = s.attribute()
+		}
+		return schema.ListNestedAttribute{Optional: opt, Required: req, MarkdownDescription: desc,
+			NestedObject: schema.NestedAttributeObject{Attributes: sub}}
 	}
 	var v []validator.String
 	if f.re != nil {
@@ -106,7 +165,14 @@ func (f bkField) attribute() schema.Attribute {
 	if len(f.enum) > 0 {
 		v = append(v, stringvalidator.OneOf(f.enum...))
 	}
-	return schema.StringAttribute{Optional: !f.required, Required: f.required, MarkdownDescription: f.desc,
+	var pm []planmodifier.String
+	if f.replace {
+		pm = append(pm, stringplanmodifier.RequiresReplace())
+	}
+	if comp {
+		pm = append(pm, stringplanmodifier.UseStateForUnknown())
+	}
+	return schema.StringAttribute{Optional: opt, Required: req, Computed: comp, MarkdownDescription: desc,
 		Validators: v, PlanModifiers: pm}
 }
 
@@ -118,24 +184,32 @@ func (f bkField) attrType() attr.Type {
 		return types.BoolType
 	case "list":
 		return types.ListType{ElemType: types.StringType}
-	case "object":
+	case "ints":
+		return types.ListType{ElemType: types.Int64Type}
+	case "object", "objects":
 		at := map[string]attr.Type{}
 		for _, s := range f.sub {
 			at[s.name] = s.attrType()
+		}
+		if f.kind == "objects" {
+			return types.ListType{ElemType: types.ObjectType{AttrTypes: at}}
 		}
 		return types.ObjectType{AttrTypes: at}
 	}
 	return types.StringType
 }
 
-func (r *backupResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
+func (r *seedResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
+	keyRE, keyDesc, keySays := r.keyRE, r.keyDesc, r.keySays
+	if keyRE == nil {
+		keyRE, keySays = backupNameRE, "must be up to 32 lower-case Latin letters, digits and -, a letter first"
+		keyDesc = "Up to 32 lower-case Latin letters, digits and `-`, a letter first; " + backupNames + "."
+	}
 	attrs := map[string]schema.Attribute{
-		"id": schema.StringAttribute{Computed: true, PlanModifiers: keepID, MarkdownDescription: "Its name."},
-		"name": schema.StringAttribute{Required: true, PlanModifiers: replace,
-			MarkdownDescription: "Up to 32 lower-case Latin letters, digits and `-`, a letter first; one name across " +
-				"the repositories, targets, media pools, copy policies and restore tests of the site.",
-			Validators: []validator.String{stringvalidator.RegexMatches(backupNameRE,
-				"must be up to 32 lower-case Latin letters, digits and -, a letter first")}},
+		"id": schema.StringAttribute{Computed: true, PlanModifiers: keepID, MarkdownDescription: "Its `" +
+			r.keyName() + "`."},
+		r.keyName(): schema.StringAttribute{Required: true, PlanModifiers: replace, MarkdownDescription: keyDesc,
+			Validators: []validator.String{stringvalidator.RegexMatches(keyRE, keySays)}},
 	}
 	for _, f := range r.fields {
 		attrs[f.name] = f.attribute()
@@ -153,13 +227,20 @@ func (r *backupResource) Schema(_ context.Context, _ resource.SchemaRequest, res
 	resp.Schema = schema.Schema{MarkdownDescription: r.desc, Attributes: attrs}
 }
 
-func (r *backupResource) path(name string) string {
-	return "/backup/" + r.kind + "/" + url.PathEscape(name)
+func (r *seedResource) path(name string) string {
+	prefix := r.prefix
+	if prefix == "" {
+		prefix = "/backup/"
+	}
+	return prefix + r.kind + "/" + url.PathEscape(name)
 }
 
-// ValidateConfig: a secret only where the type has one.
-func (r *backupResource) ValidateConfig(ctx context.Context, req resource.ValidateConfigRequest,
+// ValidateConfig: a secret only where the type has one; the type's own checks.
+func (r *seedResource) ValidateConfig(ctx context.Context, req resource.ValidateConfigRequest,
 	resp *resource.ValidateConfigResponse) {
+	if r.check != nil {
+		r.check(ctx, req.Config, &resp.Diagnostics)
+	}
 	s := r.secret
 	if s == nil {
 		return
@@ -184,7 +265,7 @@ type setter interface {
 }
 
 // body: the object's fields from the plan as the API takes them (a field left out — not sent).
-func (r *backupResource) body(ctx context.Context, g getter, diags *diag.Diagnostics) map[string]any {
+func (r *seedResource) body(ctx context.Context, g getter, diags *diag.Diagnostics) map[string]any {
 	out := map[string]any{}
 	for _, f := range r.fields {
 		if v := fieldValue(ctx, g, path.Root(f.name), f, diags); v != nil {
@@ -218,6 +299,32 @@ func fieldValue(ctx context.Context, g getter, p path.Path, f bkField, diags *di
 		}
 		out := []string{}
 		diags.Append(v.ElementsAs(ctx, &out, false)...)
+		return out
+	case "ints":
+		var v types.List
+		diags.Append(g.GetAttribute(ctx, p, &v)...)
+		if v.IsNull() || v.IsUnknown() {
+			return nil
+		}
+		out := []int64{}
+		diags.Append(v.ElementsAs(ctx, &out, false)...)
+		return out
+	case "objects":
+		var v types.List
+		diags.Append(g.GetAttribute(ctx, p, &v)...)
+		if v.IsNull() || v.IsUnknown() {
+			return nil
+		}
+		out := []map[string]any{}
+		for i := range v.Elements() {
+			item := map[string]any{}
+			for _, s := range f.sub {
+				if x := fieldValue(ctx, g, p.AtListIndex(i).AtName(s.name), s, diags); x != nil {
+					item[s.name] = x
+				}
+			}
+			out = append(out, item)
+		}
 		return out
 	case "object":
 		var v types.Object
@@ -266,6 +373,38 @@ func attrValue(ctx context.Context, f bkField, v any, diags *diag.Diagnostics) a
 		l, d := types.ListValueFrom(ctx, types.StringType, out)
 		diags.Append(d...)
 		return l
+	case "ints":
+		items, ok := v.([]any)
+		if v == nil || !ok {
+			return types.ListNull(types.Int64Type)
+		}
+		out := make([]attr.Value, 0, len(items))
+		for _, x := range items {
+			out = append(out, asInt64(x))
+		}
+		l, d := types.ListValue(types.Int64Type, out)
+		diags.Append(d...)
+		return l
+	case "objects":
+		ot := f.attrType().(types.ListType).ElemType.(types.ObjectType)
+		items, ok := v.([]any)
+		if v == nil || !ok {
+			return types.ListNull(ot)
+		}
+		out := make([]attr.Value, 0, len(items))
+		for _, x := range items {
+			m, _ := x.(map[string]any)
+			vals := map[string]attr.Value{}
+			for _, s := range f.sub {
+				vals[s.name] = attrValue(ctx, s, m[s.name], diags)
+			}
+			o, d := types.ObjectValue(ot.AttrTypes, vals)
+			diags.Append(d...)
+			out = append(out, o)
+		}
+		l, d := types.ListValue(ot, out)
+		diags.Append(d...)
+		return l
 	case "object":
 		at := f.attrType().(types.ObjectType).AttrTypes
 		m, ok := v.(map[string]any)
@@ -287,7 +426,7 @@ func attrValue(ctx context.Context, f bkField, v any, diags *diag.Diagnostics) a
 }
 
 // read fills the state from the API (the ETag into private); false — the object is gone.
-func (r *backupResource) read(ctx context.Context, name string, st setter, p private, diags *diag.Diagnostics) bool {
+func (r *seedResource) read(ctx context.Context, name string, st setter, p private, diags *diag.Diagnostics) bool {
 	resp, err := r.c.Do(ctx, client.Request{Path: r.path(name)})
 	if err != nil {
 		if client.IsNotFound(err) {
@@ -301,8 +440,8 @@ func (r *backupResource) read(ctx context.Context, name string, st setter, p pri
 		diags.AddError("Cannot read "+r.title, err.Error())
 		return true
 	}
-	diags.Append(st.SetAttribute(ctx, path.Root("id"), asString(got["name"]))...)
-	diags.Append(st.SetAttribute(ctx, path.Root("name"), asString(got["name"]))...)
+	diags.Append(st.SetAttribute(ctx, path.Root("id"), asString(got[r.keyName()]))...)
+	diags.Append(st.SetAttribute(ctx, path.Root(r.keyName()), asString(got[r.keyName()]))...)
 	for _, f := range r.fields {
 		diags.Append(st.SetAttribute(ctx, path.Root(f.name), attrValue(ctx, f, got[f.name], diags))...)
 	}
@@ -313,14 +452,14 @@ func (r *backupResource) read(ctx context.Context, name string, st setter, p pri
 	return true
 }
 
-func (r *backupResource) name(ctx context.Context, g getter, diags *diag.Diagnostics) string {
+func (r *seedResource) name(ctx context.Context, g getter, diags *diag.Diagnostics) string {
 	var n types.String
-	diags.Append(g.GetAttribute(ctx, path.Root("name"), &n)...)
+	diags.Append(g.GetAttribute(ctx, path.Root(r.keyName()), &n)...)
 	return n.ValueString()
 }
 
 // writeSecret: the write-only secret of the configuration, when it has one.
-func (r *backupResource) writeSecret(ctx context.Context, cfg getter, name string, diags *diag.Diagnostics) {
+func (r *seedResource) writeSecret(ctx context.Context, cfg getter, name string, diags *diag.Diagnostics) {
 	var s types.String
 	diags.Append(cfg.GetAttribute(ctx, path.Root(r.secret.attr), &s)...)
 	if s.IsNull() || s.IsUnknown() || diags.HasError() {
@@ -333,21 +472,31 @@ func (r *backupResource) writeSecret(ctx context.Context, cfg getter, name strin
 	}
 }
 
-func (r *backupResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
+func (r *seedResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
 	name := r.name(ctx, req.Plan, &resp.Diagnostics)
 	body := r.body(ctx, req.Plan, &resp.Diagnostics)
 	if resp.Diagnostics.HasError() || !r.ready(ctx, &resp.Diagnostics) {
 		return
 	}
-	body["existing"] = false
+	if !r.noExisting {
+		body["existing"] = false
+	} else if _, err := r.c.Do(ctx, client.Request{Path: r.path(name)}); err == nil {
+		resp.Diagnostics.AddError(strings.ToUpper(r.title[:1])+r.title[1:]+" exists",
+			fmt.Sprintf("The site has %s %q already.\n\nImport it: terraform import <address of this resource> %s",
+				r.title, name, name))
+		return
+	}
 	// the state stays null until the object is made: a refused create records nothing — a recorded one would be
 	// tainted, and the next apply would delete the site's object of that name (made outside this configuration)
 	if _, err := r.c.Do(ctx, client.Request{Method: "PUT", Path: r.path(name), Body: body}); err != nil {
 		if client.CodeOf(err) == "exists" {
 			if _, got := r.c.Do(ctx, client.Request{Path: r.path(name)}); client.IsNotFound(got) {
-				resp.Diagnostics.AddError("The name is taken", fmt.Sprintf("%s\n\nAnother backup object of the "+
-					"site has the name %q: the repositories, targets, media pools, copy policies and restore tests "+
-					"share one set of names.", err, name))
+				names := r.names
+				if names == "" {
+					names = backupNames
+				}
+				resp.Diagnostics.AddError("The name is taken", fmt.Sprintf("%s\n\nAnother object of the site has "+
+					"the name %q: %s.", err, name, names))
 				return
 			}
 			resp.Diagnostics.AddError(strings.ToUpper(r.title[:1])+r.title[1:]+" exists",
@@ -367,7 +516,7 @@ func (r *backupResource) Create(ctx context.Context, req resource.CreateRequest,
 	r.read(ctx, name, &resp.State, resp.Private, &resp.Diagnostics)
 }
 
-func (r *backupResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
+func (r *seedResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
 	name := r.name(ctx, req.State, &resp.Diagnostics)
 	if resp.Diagnostics.HasError() || !r.ready(ctx, &resp.Diagnostics) {
 		return
@@ -377,14 +526,16 @@ func (r *backupResource) Read(ctx context.Context, req resource.ReadRequest, res
 	}
 }
 
-func (r *backupResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
+func (r *seedResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
 	name := r.name(ctx, req.Plan, &resp.Diagnostics)
 	body := r.body(ctx, req.Plan, &resp.Diagnostics)
 	if resp.Diagnostics.HasError() || !r.ready(ctx, &resp.Diagnostics) {
 		return
 	}
 	if r.changed(ctx, req, &resp.Diagnostics) {
-		body["existing"] = true
+		if !r.noExisting {
+			body["existing"] = true
+		}
 		_, err := r.c.Do(ctx, client.Request{Method: "PUT", Path: r.path(name), Body: body,
 			IfMatch: etagOf(ctx, req.Private)})
 		if err != nil {
@@ -414,7 +565,7 @@ func (r *backupResource) Update(ctx context.Context, req resource.UpdateRequest,
 
 // changed: the object's own fields differ between the state and the plan (a new secret's version alone writes only
 // the secret).
-func (r *backupResource) changed(ctx context.Context, req resource.UpdateRequest, diags *diag.Diagnostics) bool {
+func (r *seedResource) changed(ctx context.Context, req resource.UpdateRequest, diags *diag.Diagnostics) bool {
 	was, now := r.body(ctx, req.State, diags), r.body(ctx, req.Plan, diags)
 	return fmt.Sprint(sorted(was)) != fmt.Sprint(sorted(now))
 }
@@ -428,19 +579,24 @@ func sorted(m map[string]any) []string {
 	return out
 }
 
-func (r *backupResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
+func (r *seedResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
 	name := r.name(ctx, req.State, &resp.Diagnostics)
 	if resp.Diagnostics.HasError() || !r.ready(ctx, &resp.Diagnostics) {
 		return
 	}
-	_, err := r.c.Do(ctx, client.Request{Method: "DELETE", Path: r.path(name), IfMatch: etagOf(ctx, req.Private)})
+	var query url.Values
+	if r.confirm {
+		query = url.Values{"confirm": {name}} // destroying it is the confirmation
+	}
+	_, err := r.c.Do(ctx, client.Request{Method: "DELETE", Path: r.path(name), Query: query,
+		IfMatch: etagOf(ctx, req.Private)})
 	if err != nil && !client.IsNotFound(err) {
 		fail(&resp.Diagnostics, "Cannot delete "+r.title, err)
 	}
 }
 
-func (r *backupResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
-	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("name"), req.ID)...)
+func (r *seedResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root(r.keyName()), req.ID)...)
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), req.ID)...)
 }
 
