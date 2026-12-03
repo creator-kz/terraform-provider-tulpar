@@ -1,0 +1,110 @@
+// Copyright (c) Tulpar authors
+// SPDX-License-Identifier: MPL-2.0
+
+package client
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/url"
+	"slices"
+	"strings"
+)
+
+// Index is the API's root (GET /api/v1/): its version and what it can do beyond 1.30.
+type Index struct {
+	API          string   `json:"api"`
+	Version      string   `json:"version"`
+	OpenAPI      string   `json:"openapi"`
+	Capabilities []string `json:"capabilities"`
+}
+
+// Index reads the root once (a site's capabilities do not change while the provider runs).
+func (c *Client) Index(ctx context.Context) (*Index, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.index != nil {
+		return c.index, nil
+	}
+	resp, err := c.Do(ctx, Request{Path: "/"})
+	if err != nil {
+		return nil, err
+	}
+	var idx Index
+	if err := resp.JSON(&idx); err != nil {
+		return nil, fmt.Errorf("tulpar API GET /: %w", err)
+	}
+	c.index = &idx
+	return c.index, nil
+}
+
+// closedBy names the function of the site's licence a capability needs.
+var closedBy = map[string]string{"ipam": "ipam"}
+
+// Need is nil when the API has every capability named, else an error naming the missing ones, the site's version
+// and what brings them.
+func (c *Client) Need(ctx context.Context, capabilities ...string) error {
+	idx, err := c.Index(ctx)
+	if err != nil {
+		return err
+	}
+	var missing, licence []string
+	for _, want := range capabilities {
+		if !slices.Contains(idx.Capabilities, want) {
+			missing = append(missing, want)
+			if fn, ok := closedBy[want]; ok {
+				licence = append(licence, fn)
+			}
+		}
+	}
+	if len(missing) == 0 {
+		return nil
+	}
+	text := fmt.Sprintf("the Tulpar API at %s (version %s) lacks %s: it needs Tulpar 1.31.0 or later",
+		c.Endpoint(), orUnknown(idx.Version), strings.Join(missing, ", "))
+	if len(licence) > 0 {
+		text += fmt.Sprintf(" and the site licence's function %s", strings.Join(licence, ", "))
+	}
+	return fmt.Errorf("%s", text)
+}
+
+func orUnknown(v string) string {
+	if v == "" {
+		return "unknown"
+	}
+	return v
+}
+
+// List reads every page of a list (its «next» cursor followed) → its items and the warnings it gave.
+func (c *Client) List(ctx context.Context, path string, query url.Values) ([]json.RawMessage, []string, error) {
+	var items []json.RawMessage
+	var warnings []string
+	q := url.Values{}
+	for k, v := range query {
+		q[k] = v
+	}
+	q.Set("limit", "500")
+	for {
+		resp, err := c.Do(ctx, Request{Path: path, Query: q})
+		if err != nil {
+			return nil, nil, err
+		}
+		var page struct {
+			Items    []json.RawMessage `json:"items"`
+			Next     *string           `json:"next"`
+			Warnings []any             `json:"warnings"`
+		}
+		if err := resp.JSON(&page); err != nil {
+			return nil, nil, fmt.Errorf("tulpar API GET %s: %w", path, err)
+		}
+		items = append(items, page.Items...)
+		for _, w := range page.Warnings {
+			warnings = append(warnings, fmt.Sprint(w))
+		}
+		if page.Next == nil || *page.Next == "" {
+			return items, warnings, nil
+		}
+		q.Set("cursor", *page.Next)
+	}
+}

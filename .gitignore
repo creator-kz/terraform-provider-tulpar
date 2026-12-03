@@ -1,0 +1,9 @@
+# build output
+/terraform-provider-tulpar
+/dist/
+# acceptance tests and local runs
+*.tfstate
+*.tfstate.*
+.terraform/
+.terraform.lock.hcl
+crash.log

@@ -1,0 +1,340 @@
+// Copyright (c) Tulpar authors
+// SPDX-License-Identifier: MPL-2.0
+
+package client
+
+import (
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/base64"
+	"encoding/pem"
+	"errors"
+	"math/big"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+// site is an httptest TLS server whose CA file the client trusts; handler answers every request.
+func site(t *testing.T, handler http.HandlerFunc) (*httptest.Server, string) {
+	t.Helper()
+	srv := httptest.NewTLSServer(handler)
+	t.Cleanup(srv.Close)
+	ca := filepath.Join(t.TempDir(), "ca.pem")
+	der := srv.Certificate().Raw
+	if err := os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return srv, ca
+}
+
+type pauses struct {
+	mu  sync.Mutex
+	got []time.Duration
+}
+
+func (p *pauses) sleep(_ context.Context, d time.Duration) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.got = append(p.got, d)
+	return nil
+}
+
+func newClient(t *testing.T, srv *httptest.Server, ca string, p *pauses) *Client {
+	t.Helper()
+	cfg := Config{Endpoint: srv.URL, App: "ci", Secret: "s3cret", CAFile: ca, Retries: 3, UserAgent: "test/1"}
+	if p != nil {
+		cfg.Sleep = p.sleep
+	}
+	c, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+func TestBasicAuthAndUserAgent(t *testing.T) {
+	srv, ca := site(t, func(w http.ResponseWriter, r *http.Request) {
+		want := "Basic " + base64.StdEncoding.EncodeToString([]byte("ci:s3cret"))
+		if r.Header.Get("Authorization") != want || r.Header.Get("User-Agent") != "test/1" || r.URL.Path != "/api/v1/pools" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		_, _ = w.Write([]byte(`{"items": [], "count": 0, "next": null}`))
+	})
+	resp, err := newClient(t, srv, ca, nil).Do(context.Background(), Request{Path: "/pools"})
+	if err != nil || resp.Status != 200 {
+		t.Fatalf("%v %v", resp, err)
+	}
+}
+
+func TestRetryAfterIsHonoured(t *testing.T) {
+	n := 0
+	srv, ca := site(t, func(w http.ResponseWriter, r *http.Request) {
+		n++
+		if n == 1 {
+			w.Header().Set("Retry-After", "7")
+			w.Header().Set("Content-Type", "application/problem+json")
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = w.Write([]byte(`{"type": "urn:tulpar:problem:rate-limited", "title": "slow", "status": 429}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{}`))
+	})
+	p := &pauses{}
+	if _, err := newClient(t, srv, ca, p).Do(context.Background(), Request{Path: "/vms"}); err != nil {
+		t.Fatal(err)
+	}
+	if len(p.got) != 1 || p.got[0] != 7*time.Second {
+		t.Fatalf("pauses %v, want [7s]", p.got)
+	}
+}
+
+func TestTheSameIdempotencyKeyOnRetries(t *testing.T) {
+	var keys []string
+	srv, ca := site(t, func(w http.ResponseWriter, r *http.Request) {
+		keys = append(keys, r.Header.Get("Idempotency-Key"))
+		if len(keys) < 3 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte(`{"id": "1"}`))
+	})
+	c := newClient(t, srv, ca, &pauses{})
+	if _, err := c.Do(context.Background(), Request{Method: "POST", Path: "/folders", Body: map[string]string{"name": "a"}}); err != nil {
+		t.Fatal(err)
+	}
+	if len(keys) != 3 || keys[0] == "" || keys[1] != keys[0] || keys[2] != keys[0] {
+		t.Fatalf("keys %q: one key through the retries", keys)
+	}
+	keys = nil
+	if _, err := c.Do(context.Background(), Request{Method: "POST", Path: "/folders"}); err != nil {
+		t.Fatal(err)
+	}
+	if keys[0] == "" || keys[0] == keys[len(keys)-1] && len(keys) == 1 && keys[0] == "" {
+		t.Fatalf("a new change has its own key: %q", keys)
+	}
+}
+
+func TestAChangeLostOnTheWayIsRepeatedUnderItsKey(t *testing.T) {
+	var keys []string
+	var srv *httptest.Server
+	srv, ca := site(t, func(w http.ResponseWriter, r *http.Request) {
+		keys = append(keys, r.Header.Get("Idempotency-Key"))
+		if len(keys) == 1 { // the connection drops before an answer
+			hj, _ := w.(http.Hijacker)
+			conn, _, _ := hj.Hijack()
+			_ = conn.Close()
+			return
+		}
+		_, _ = w.Write([]byte(`{"message": "ok"}`))
+	})
+	_ = srv
+	if _, err := newClient(t, srv, ca, &pauses{}).Do(context.Background(),
+		Request{Method: "PUT", Path: "/tags/web", Body: map[string]string{"color": "#ff0000"}}); err != nil {
+		t.Fatal(err)
+	}
+	if len(keys) != 2 || keys[0] != keys[1] {
+		t.Fatalf("keys %q", keys)
+	}
+}
+
+func TestProblemJSONBecomesAPIError(t *testing.T) {
+	srv, ca := site(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/problem+json")
+		w.WriteHeader(http.StatusConflict)
+		_, _ = w.Write([]byte(`{"type": "urn:tulpar:problem:exists", "title": "Объект с таким именем уже есть",
+			"status": 409, "detail": "В кластере c1 уже есть пул web", "reasons": ["a"]}`))
+	})
+	_, err := newClient(t, srv, ca, nil).Do(context.Background(), Request{Method: "PUT", Path: "/pools/c1/web"})
+	var e *APIError
+	if !errors.As(err, &e) || e.Status != 409 || e.Code != "exists" || !strings.Contains(err.Error(), "уже есть пул web") ||
+		e.Extra["reasons"] == nil {
+		t.Fatalf("%#v", err)
+	}
+	if IsNotFound(err) || IsStale(err) || CodeOf(err) != "exists" {
+		t.Fatal("the helpers read the problem")
+	}
+}
+
+func TestIfMatchIsQuoted(t *testing.T) {
+	var got []string
+	srv, ca := site(t, func(w http.ResponseWriter, r *http.Request) {
+		got = append(got, r.Header.Get("If-Match"))
+		w.Header().Set("ETag", `"abc"`)
+		_, _ = w.Write([]byte(`{}`))
+	})
+	c := newClient(t, srv, ca, nil)
+	for _, v := range []string{"abc", `"abc"`, "*"} {
+		resp, err := c.Do(context.Background(), Request{Method: "PATCH", Path: "/apps/ci", IfMatch: v})
+		if err != nil || resp.ETag != "abc" {
+			t.Fatalf("%v %v", resp, err)
+		}
+	}
+	if strings.Join(got, " ") != `"abc" "abc" *` {
+		t.Fatalf("%q", got)
+	}
+}
+
+func TestWaitFollowsTheTaskAndTellsItsLog(t *testing.T) {
+	polls := 0
+	srv, ca := site(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/vms/c1/101/power/start":
+			w.Header().Set("Location", "/api/v1/tasks/t1")
+			w.WriteHeader(http.StatusAccepted)
+			_, _ = w.Write([]byte(`{"task": {"id": "t1"}}`))
+		case "/api/v1/tasks/t1":
+			polls++
+			state := "running"
+			if polls > 2 {
+				state = "failed"
+			}
+			_, _ = w.Write([]byte(`{"id": "t1", "title": "start", "state": "` + state + `", "error": "exit 255"}`))
+		case "/api/v1/tasks/t1/log":
+			_, _ = w.Write([]byte("line 1\nline 2\nTASK ERROR: no space left\n"))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+	p := &pauses{}
+	_, task, err := newClient(t, srv, ca, p).Change(context.Background(), Request{Method: "POST", Path: "/vms/c1/101/power/start"})
+	var te *TaskError
+	if !errors.As(err, &te) || task == nil || task.State != "failed" || !strings.Contains(err.Error(), "no space left") ||
+		!strings.Contains(err.Error(), "exit 255") {
+		t.Fatalf("%v", err)
+	}
+	if polls != 3 || len(p.got) != 2 || p.got[0] != time.Second || p.got[1] != 2*time.Second {
+		t.Fatalf("polls %d, pauses %v", polls, p.got)
+	}
+}
+
+func TestCAFileAndClientCertificate(t *testing.T) {
+	dir := t.TempDir()
+	caKey, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	caTpl := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "site CA"},
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour), IsCA: true,
+		KeyUsage: x509.KeyUsageCertSign, BasicConstraintsValid: true}
+	caDER, _ := x509.CreateCertificate(rand.Reader, caTpl, caTpl, &caKey.PublicKey, caKey)
+	caCert, _ := x509.ParseCertificate(caDER)
+	issue := func(name string, usage x509.ExtKeyUsage, ip bool) (string, string) {
+		key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		tpl := &x509.Certificate{SerialNumber: big.NewInt(time.Now().UnixNano()), Subject: pkix.Name{CommonName: name},
+			NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour), ExtKeyUsage: []x509.ExtKeyUsage{usage},
+			KeyUsage: x509.KeyUsageDigitalSignature}
+		if ip {
+			tpl.IPAddresses = []net.IP{net.ParseIP("127.0.0.1")}
+		}
+		der, _ := x509.CreateCertificate(rand.Reader, tpl, caCert, &key.PublicKey, caKey)
+		kder, _ := x509.MarshalPKCS8PrivateKey(key)
+		c, k := filepath.Join(dir, name+".pem"), filepath.Join(dir, name+".key")
+		_ = os.WriteFile(c, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o600)
+		_ = os.WriteFile(k, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: kder}), 0o600)
+		return c, k
+	}
+	serverCert, serverKey := issue("server", x509.ExtKeyUsageServerAuth, true)
+	appCert, appKey := issue("app", x509.ExtKeyUsageClientAuth, false)
+	caFile := filepath.Join(dir, "ca.pem")
+	_ = os.WriteFile(caFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: caDER}), 0o600)
+	pair, err := tls.LoadX509KeyPair(serverCert, serverKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool := x509.NewCertPool()
+	pool.AddCert(caCert)
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if len(r.TLS.PeerCertificates) == 0 || r.TLS.PeerCertificates[0].Subject.CommonName != "app" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	srv.TLS = &tls.Config{Certificates: []tls.Certificate{pair}, ClientCAs: pool, ClientAuth: tls.RequireAndVerifyClientCert}
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
+	c, err := New(Config{Endpoint: srv.URL, App: "ci", Secret: "x", CAFile: caFile, ClientCertFile: appCert,
+		ClientKeyFile: appKey})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Do(context.Background(), Request{Path: "/"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := New(Config{Endpoint: srv.URL, App: "ci", Secret: "x", ClientCertFile: appCert}); err == nil {
+		t.Fatal("a certificate without its key is refused")
+	}
+	if _, err := New(Config{Endpoint: "http://127.0.0.1:8444", App: "ci", Secret: "x"}); err == nil {
+		t.Fatal("http is refused")
+	}
+}
+
+func TestNeedNamesTheCapabilityAndVersion(t *testing.T) {
+	srv, ca := site(t, func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"api": "v1", "version": "1.31.0", "capabilities": ["pools", "folders"]}`))
+	})
+	c := newClient(t, srv, ca, nil)
+	if err := c.Need(context.Background(), "pools"); err != nil {
+		t.Fatal(err)
+	}
+	err := c.Need(context.Background(), "pools", "ipam")
+	if err == nil || !strings.Contains(err.Error(), "lacks ipam") || !strings.Contains(err.Error(), "1.31.0") ||
+		!strings.Contains(err.Error(), "licence") {
+		t.Fatalf("%v", err)
+	}
+}
+
+func TestOldTulparHasNoCapabilities(t *testing.T) {
+	srv, ca := site(t, func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"api": "v1", "version": "1.30.1", "openapi": "/api/v1/openapi.json"}`))
+	})
+	err := newClient(t, srv, ca, nil).Need(context.Background(), "pools")
+	if err == nil || !strings.Contains(err.Error(), "version 1.30.1") || !strings.Contains(err.Error(), "Tulpar 1.31.0 or later") {
+		t.Fatalf("%v", err)
+	}
+}
+
+func TestListFollowsTheCursor(t *testing.T) {
+	srv, ca := site(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("limit") != "500" {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		switch r.URL.Query().Get("cursor") {
+		case "":
+			_, _ = w.Write([]byte(`{"items": [{"id": "a"}], "count": 1, "next": "p2", "warnings": ["c2: no answer"]}`))
+		case "p2":
+			_, _ = w.Write([]byte(`{"items": [{"id": "b"}], "count": 1, "next": null}`))
+		}
+	})
+	items, warnings, err := newClient(t, srv, ca, nil).List(context.Background(), "/nodes", nil)
+	if err != nil || len(items) != 2 || len(warnings) != 1 || !strings.Contains(warnings[0], "c2") {
+		t.Fatalf("%v %v %v", items, warnings, err)
+	}
+}
+
+func TestACallersKeyIsKept(t *testing.T) {
+	var got string
+	srv, ca := site(t, func(w http.ResponseWriter, r *http.Request) {
+		got = r.Header.Get("Idempotency-Key")
+		_, _ = w.Write([]byte(`{}`))
+	})
+	if _, err := newClient(t, srv, ca, nil).Do(context.Background(),
+		Request{Method: "POST", Path: "/vms", Key: "TAMGA-2026-0042"}); err != nil {
+		t.Fatal(err)
+	}
+	if got != "TAMGA-2026-0042" {
+		t.Fatalf("key %q", got)
+	}
+}
