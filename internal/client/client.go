@@ -255,6 +255,12 @@ func (c *Client) Do(ctx context.Context, req Request) (*Response, error) {
 				return nil, err
 			}
 			body = struct{ io.Reader }{req.Raw}
+			if ra, ok := req.Raw.(io.ReaderAt); ok {
+				// a reader of its own for each attempt (an open file is one): the transport may still be reading
+				// the refused attempt's body after its answer came, and on the shared offset it took the repeat's
+				// bytes ("ContentLength=8 with Body length 0", 2 runs of 300)
+				body = io.NewSectionReader(ra, 0, length)
+			}
 		case payload != nil:
 			body = bytes.NewReader(payload)
 		}
