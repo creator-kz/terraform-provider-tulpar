@@ -40,10 +40,10 @@ func (c *Client) Index(ctx context.Context) (*Index, error) {
 }
 
 // closedBy names the function of the site's licence a capability needs.
-var closedBy = map[string]string{"ipam": "ipam", "backup": "backup"}
+var closedBy = map[string]string{"ipam": "ipam", "backup": "backup", "vdi": "vdi"}
 
 // since is the Tulpar that brought a capability (the rest came with 1.31.0).
-var since = map[string]string{"backup": "1.32.0"}
+var since = map[string]string{"backup": "1.32.0", "vdi": "1.33.0"}
 
 // Need is nil when the API has every capability named, else an error naming the missing ones, the site's version
 // and what brings them.

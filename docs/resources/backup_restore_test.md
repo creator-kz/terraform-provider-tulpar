@@ -30,7 +30,7 @@ resource "tulpar_backup_restore_test" "monthly" {
 ### Required
 
 - `from` (String) A repository, a target or a media pool whose copies it restores.
-- `name` (String) Up to 32 lower-case Latin letters, digits and `-`, a letter first; one name across the repositories, targets, media pools, copy policies and restore tests of the site.
+- `name` (String) Up to 32 lower-case Latin letters, digits and `-`, a letter first; the repositories, targets, media pools, copy policies and restore tests of the site share one set of names.
 - `schedule` (String) When it runs: `*-*-01 05:00` (the calendar of the console).
 
 ### Optional
@@ -43,7 +43,7 @@ resource "tulpar_backup_restore_test" "monthly" {
 
 ### Read-Only
 
-- `id` (String) Its name.
+- `id` (String) Its `name`.
 
 <a id="nestedatt--guests"></a>
 ### Nested Schema for `guests`

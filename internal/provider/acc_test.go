@@ -67,6 +67,18 @@ func testAccGone(t *testing.T, paths ...string) func(*terraform.State) error {
 	}
 }
 
+// testAccGet reads a path of the API into out and fails the test on error.
+func testAccGet(t *testing.T, path string, out any) {
+	t.Helper()
+	resp, err := testAccClient(t).Do(context.Background(), client.Request{Path: path})
+	if err == nil {
+		err = resp.JSON(out)
+	}
+	if err != nil {
+		t.Fatalf("GET %s: %v", path, err)
+	}
+}
+
 func regexpMust(s string) *regexp.Regexp { return regexp.MustCompile(s) }
 
 // changedBetween changes an object through the API after Terraform's plan and before its apply (a PreApply plan

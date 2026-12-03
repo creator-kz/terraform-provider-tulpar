@@ -57,7 +57,14 @@ type bkField struct {
 	required bool
 	replace  bool
 	computed bool      // the site fills it when it is not given: optional and computed, kept from the state
+	readOnly bool      // the site's alone (a pool's first VM number): computed, never sent
 	sub      []bkField // an object's fields
+	// keepUnless: a computed string's or number's state is kept unless one of these fields (strings) changes — the
+	// site works it out from them
+	keepUnless []string
+	unique     bool  // a list's items differ (the site would drop a repeated one)
+	minItems   int64 // a list's fewest items (the site drops an empty list)
+	falseOnly  bool  // a flag the site keeps only when false
 }
 
 // bkSecret is a write-only secret of the objects of one type, written by `PUT /backup/{kind}/{name}/secret`.
@@ -102,6 +109,9 @@ func (f bkField) attribute() schema.Attribute {
 	if comp {
 		desc += " Not given — the site's default (kept once read)."
 	}
+	if f.readOnly {
+		opt, req, comp = false, false, true
+	}
 	switch f.kind {
 	case "int":
 		var v []validator.Int64
@@ -109,7 +119,9 @@ func (f bkField) attribute() schema.Attribute {
 			v = append(v, int64validator.Between(f.min, f.max))
 		}
 		var pm []planmodifier.Int64
-		if comp {
+		if comp && len(f.keepUnless) > 0 {
+			pm = append(pm, keepUnless{f.keepUnless})
+		} else if comp {
 			pm = append(pm, int64planmodifier.UseStateForUnknown())
 		}
 		return schema.Int64Attribute{Optional: opt, Required: req, Computed: comp, MarkdownDescription: desc,
@@ -119,8 +131,12 @@ func (f bkField) attribute() schema.Attribute {
 		if comp {
 			pm = append(pm, boolplanmodifier.UseStateForUnknown())
 		}
+		var v []validator.Bool
+		if f.falseOnly {
+			v = append(v, falseOnly{})
+		}
 		return schema.BoolAttribute{Optional: opt, Required: req, Computed: comp, MarkdownDescription: desc,
-			PlanModifiers: pm}
+			Validators: v, PlanModifiers: pm}
 	case "list", "ints":
 		var v []validator.List
 		if f.re != nil {
@@ -128,6 +144,12 @@ func (f bkField) attribute() schema.Attribute {
 		}
 		if f.kind == "ints" && (f.min != 0 || f.max != 0) {
 			v = append(v, listvalidator.ValueInt64sAre(int64validator.Between(f.min, f.max)))
+		}
+		if f.unique {
+			v = append(v, listvalidator.UniqueValues())
+		}
+		if f.minItems > 0 {
+			v = append(v, listvalidator.SizeAtLeast(int(f.minItems)))
 		}
 		var pm []planmodifier.List
 		if comp {
@@ -155,7 +177,11 @@ func (f bkField) attribute() schema.Attribute {
 		for _, s := range f.sub {
 			sub[s.name] = s.attribute()
 		}
-		return schema.ListNestedAttribute{Optional: opt, Required: req, MarkdownDescription: desc,
+		var v []validator.List
+		if f.minItems > 0 {
+			v = append(v, listvalidator.SizeAtLeast(int(f.minItems)))
+		}
+		return schema.ListNestedAttribute{Optional: opt, Required: req, MarkdownDescription: desc, Validators: v,
 			NestedObject: schema.NestedAttributeObject{Attributes: sub}}
 	}
 	var v []validator.String
@@ -169,7 +195,9 @@ func (f bkField) attribute() schema.Attribute {
 	if f.replace {
 		pm = append(pm, stringplanmodifier.RequiresReplace())
 	}
-	if comp {
+	if comp && len(f.keepUnless) > 0 {
+		pm = append(pm, keepUnless{f.keepUnless})
+	} else if comp {
 		pm = append(pm, stringplanmodifier.UseStateForUnknown())
 	}
 	return schema.StringAttribute{Optional: opt, Required: req, Computed: comp, MarkdownDescription: desc,
@@ -268,6 +296,9 @@ type setter interface {
 func (r *seedResource) body(ctx context.Context, g getter, diags *diag.Diagnostics) map[string]any {
 	out := map[string]any{}
 	for _, f := range r.fields {
+		if f.readOnly {
+			continue
+		}
 		if v := fieldValue(ctx, g, path.Root(f.name), f, diags); v != nil {
 			out[f.name] = v
 		}

@@ -46,7 +46,7 @@ resource "tulpar_backup_repository" "smb" {
 
 ### Required
 
-- `name` (String) Up to 32 lower-case Latin letters, digits and `-`, a letter first; one name across the repositories, targets, media pools, copy policies and restore tests of the site.
+- `name` (String) Up to 32 lower-case Latin letters, digits and `-`, a letter first; the repositories, targets, media pools, copy policies and restore tests of the site share one set of names.
 - `type` (String) `dir` (a node's directory), `nfs`, `smb` or `lun`.
 
 ### Optional
@@ -68,7 +68,7 @@ resource "tulpar_backup_repository" "smb" {
 
 ### Read-Only
 
-- `id` (String) Its name.
+- `id` (String) Its `name`.
 - `secret_set` (Boolean) Whether the site keeps a secret for it (it is never read back).
 
 ## Import

@@ -29,7 +29,7 @@ resource "tulpar_backup_media_pool" "weekly" {
 
 ### Required
 
-- `name` (String) Up to 32 lower-case Latin letters, digits and `-`, a letter first; one name across the repositories, targets, media pools, copy policies and restore tests of the site.
+- `name` (String) Up to 32 lower-case Latin letters, digits and `-`, a letter first; the repositories, targets, media pools, copy policies and restore tests of the site share one set of names.
 - `target` (String) The tape library (a `tulpar_backup_target` of the type `tape`).
 
 ### Optional
@@ -41,7 +41,7 @@ resource "tulpar_backup_media_pool" "weekly" {
 
 ### Read-Only
 
-- `id` (String) Its name.
+- `id` (String) Its `name`.
 
 ## Import
 

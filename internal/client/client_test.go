@@ -313,6 +313,18 @@ func TestNeedNamesTheTulparThatBringsIt(t *testing.T) {
 	}
 }
 
+// TestNeedNamesTheTulparThatBringsVDI: VDI (1.33) — a site of 1.32 is told to need 1.33.0 and the licence's «vdi».
+func TestNeedNamesTheTulparThatBringsVDI(t *testing.T) {
+	srv, ca := site(t, func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"api": "v1", "version": "1.32.0", "capabilities": ["pools", "backup"]}`))
+	})
+	err := newClient(t, srv, ca, nil).Need(context.Background(), "pools", "vdi")
+	if err == nil || !strings.Contains(err.Error(), "lacks vdi") || !strings.Contains(err.Error(), "Tulpar 1.33.0 or later") ||
+		!strings.Contains(err.Error(), "function vdi") {
+		t.Fatalf("%v", err)
+	}
+}
+
 func TestOldTulparHasNoCapabilities(t *testing.T) {
 	srv, ca := site(t, func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{"api": "v1", "version": "1.30.1", "openapi": "/api/v1/openapi.json"}`))

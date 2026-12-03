@@ -40,7 +40,7 @@ resource "tulpar_backup_policy" "to_tape" {
 ### Required
 
 - `from` (List of String) The backup repositories (EVI's storages) whose backups it copies.
-- `name` (String) Up to 32 lower-case Latin letters, digits and `-`, a letter first; one name across the repositories, targets, media pools, copy policies and restore tests of the site.
+- `name` (String) Up to 32 lower-case Latin letters, digits and `-`, a letter first; the repositories, targets, media pools, copy policies and restore tests of the site share one set of names.
 - `schedule` (String) When it runs: `daily`, `sun 03:00`, `*-*-01 05:00` (the calendar of the console).
 - `to` (String) A target (`tulpar_backup_target`, not a tape library) or a media pool of a library.
 
@@ -53,7 +53,7 @@ resource "tulpar_backup_policy" "to_tape" {
 
 ### Read-Only
 
-- `id` (String) Its name.
+- `id` (String) Its `name`.
 
 <a id="nestedatt--guests"></a>
 ### Nested Schema for `guests`

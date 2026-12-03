@@ -55,7 +55,7 @@ resource "tulpar_backup_target" "library" {
 
 ### Required
 
-- `name` (String) Up to 32 lower-case Latin letters, digits and `-`, a letter first; one name across the repositories, targets, media pools, copy policies and restore tests of the site.
+- `name` (String) Up to 32 lower-case Latin letters, digits and `-`, a letter first; the repositories, targets, media pools, copy policies and restore tests of the site share one set of names.
 - `type` (String) `s3`, `usb` (a set of removable disks) or `tape` (a tape library).
 
 ### Optional
@@ -82,7 +82,7 @@ resource "tulpar_backup_target" "library" {
 
 ### Read-Only
 
-- `id` (String) Its name.
+- `id` (String) Its `name`.
 - `secret_set` (Boolean) Whether the site keeps a secret for it (it is never read back).
 
 ## Import
