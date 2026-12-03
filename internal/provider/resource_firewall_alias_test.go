@@ -39,6 +39,10 @@ resource "tulpar_firewall_alias" "a" {
 						body: map[string]any{"cidr": "10.0.0.99", "comment": "resolver"}}}}},
 			{Config: cfg("10.0.0.54"),
 				Check: resource.TestCheckResourceAttr("tulpar_firewall_alias.a", "cidr", "10.0.0.54")},
+			{ // deleted outside Terraform: made again
+				PreConfig: func() { testAccCall(t, "DELETE", "/firewall/c1/aliases/accal", nil, nil) },
+				Config:    cfg("10.0.0.54"),
+				Check:     resource.TestCheckResourceAttr("tulpar_firewall_alias.a", "cidr", "10.0.0.54")},
 			{
 				PreConfig: func() {
 					testAccCall(t, "PUT", "/firewall/c1/aliases/accdup", nil, map[string]any{"cidr": "10.0.0.7"})

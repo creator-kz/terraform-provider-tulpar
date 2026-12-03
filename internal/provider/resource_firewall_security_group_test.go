@@ -51,6 +51,13 @@ resource "tulpar_firewall_security_group" "x" {
 						body: map[string]any{"comment": "by hand"}}}}},
 			{Config: cfg("accsg", "databases"),
 				Check: resource.TestCheckResourceAttr("tulpar_firewall_security_group.g", "comment", "databases")},
+			{ // deleted outside Terraform (its rules first): made again with its rules
+				PreConfig: func() {
+					testAccCall(t, "PUT", "/firewall/c1/groups/accsg/rules", nil, map[string]any{"rules": []any{}})
+					testAccCall(t, "DELETE", "/firewall/c1/groups/accsg", nil, nil)
+				},
+				Config: cfg("accsg", "databases"),
+				Check:  resource.TestCheckResourceAttr("tulpar_firewall_rules.g", "rule.#", "1")},
 			{Config: cfg("accsg2", "databases"),
 				ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
 					plancheck.ExpectResourceAction("tulpar_firewall_security_group.g", plancheck.ResourceActionReplace),

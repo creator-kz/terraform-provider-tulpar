@@ -66,6 +66,10 @@ resource "tulpar_firewall_ipset" "filter" {
 				resource.TestCheckResourceAttr("tulpar_firewall_ipset.admins", "entry.#", "2"),
 			)},
 			{Config: cfg("admins of c1", ""), PlanOnly: true}, // entries left out: no change
+			{ // deleted outside Terraform: made again with its entries
+				PreConfig: func() { testAccCall(t, "DELETE", "/firewall/c1/ipsets/accadmins", nil, nil) },
+				Config:    cfg("admins of c1", second),
+				Check:     resource.TestCheckResourceAttr("tulpar_firewall_ipset.admins", "entry.#", "2")},
 		},
 	})
 }
