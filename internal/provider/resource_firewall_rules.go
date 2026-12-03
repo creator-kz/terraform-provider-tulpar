@@ -22,7 +22,7 @@ import (
 )
 
 func init() {
-	resources = append(resources, func() resource.Resource { return &rulesResource{} })
+	resources = append(resources, func() resource.Resource { return &rulesResource{base: needing("firewall.rules.replace")} })
 }
 
 // rulesResource is the whole ordered list of rules of a cluster, a security group, a node or a guest.

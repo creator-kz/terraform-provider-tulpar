@@ -26,7 +26,7 @@ import (
 )
 
 func init() {
-	resources = append(resources, func() resource.Resource { return &ipsetResource{} })
+	resources = append(resources, func() resource.Resource { return &ipsetResource{base: needing("objects.etag")} })
 }
 
 // ipsetResource is an IP set of a cluster's or a guest's firewall with its entries.

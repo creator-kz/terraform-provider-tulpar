@@ -20,7 +20,7 @@ import (
 )
 
 func init() {
-	resources = append(resources, func() resource.Resource { return &secGroupResource{} })
+	resources = append(resources, func() resource.Resource { return &secGroupResource{base: needing("objects.etag")} })
 }
 
 // secGroupResource is a security group of a cluster's firewall; its rules are a tulpar_firewall_rules of scope group.

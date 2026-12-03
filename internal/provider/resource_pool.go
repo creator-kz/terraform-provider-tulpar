@@ -25,7 +25,9 @@ import (
 	"github.com/creator-kz/terraform-provider-tulpar/internal/client"
 )
 
-func init() { resources = append(resources, func() resource.Resource { return &poolResource{} }) }
+func init() {
+	resources = append(resources, func() resource.Resource { return &poolResource{base: needing("pools")} })
+}
 
 type poolResource struct{ base }
 

@@ -32,7 +32,7 @@ import (
 func init() {
 	resources = append(resources,
 		func() resource.Resource { return &roleResource{} },
-		func() resource.Resource { return &bindingResource{} },
+		func() resource.Resource { return &bindingResource{base: needing("bindings.ids")} },
 		func() resource.Resource { return &appResource{} },
 		func() resource.Resource { return &subscriptionResource{} })
 }

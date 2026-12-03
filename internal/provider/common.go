@@ -17,8 +17,27 @@ import (
 	"github.com/creator-kz/terraform-provider-tulpar/internal/client"
 )
 
-// base is what every resource has: the API client the provider configured.
-type base struct{ c *client.Client }
+// base is what every resource has: the API client the provider configured and the capabilities of the site it needs.
+type base struct {
+	c     *client.Client
+	needs []string
+}
+
+// needing is a resource's base that needs the capabilities.
+func needing(capabilities ...string) base { return base{needs: capabilities} }
+
+// ModifyPlan: a site that cannot do what the resource needs fails the plan, naming the capability and the Tulpar it
+// needs — not the apply. A resource with a ModifyPlan of its own calls planNeeds.
+func (b *base) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
+	b.planNeeds(ctx, req, resp)
+}
+
+func (b *base) planNeeds(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
+	if req.Plan.Raw.IsNull() || b.c == nil || len(b.needs) == 0 {
+		return // a destroy; a provider whose configuration is not known yet
+	}
+	b.ready(ctx, &resp.Diagnostics)
+}
 
 func (b *base) Configure(_ context.Context, req resource.ConfigureRequest, resp *resource.ConfigureResponse) {
 	b.c = clientOf(req.ProviderData, &resp.Diagnostics)
@@ -30,6 +49,7 @@ func (b *base) ready(ctx context.Context, diags *diag.Diagnostics, capabilities 
 		diags.AddError("The provider is not configured", "Configure the provider «tulpar» (endpoint, app, secret).")
 		return false
 	}
+	capabilities = append(append([]string{}, b.needs...), capabilities...)
 	if len(capabilities) > 0 {
 		if err := b.c.Need(ctx, capabilities...); err != nil {
 			diags.AddError("The site cannot do this", err.Error())

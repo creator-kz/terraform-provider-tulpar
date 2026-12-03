@@ -21,7 +21,7 @@ import (
 )
 
 func init() {
-	resources = append(resources, func() resource.Resource { return &aliasResource{} })
+	resources = append(resources, func() resource.Resource { return &aliasResource{base: needing("objects.etag")} })
 }
 
 // aliasResource is a name of an address or a network the cluster's firewall rules use.

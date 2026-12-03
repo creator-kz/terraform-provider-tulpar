@@ -27,8 +27,8 @@ import (
 
 func init() {
 	resources = append(resources,
-		func() resource.Resource { return &folderResource{} },
-		func() resource.Resource { return &tagResource{} })
+		func() resource.Resource { return &folderResource{base: needing("folders")} },
+		func() resource.Resource { return &tagResource{base: needing("tags")} })
 }
 
 // --- tulpar_folder ---------------------------------------------------------------------------------------------------

@@ -23,7 +23,7 @@ import (
 )
 
 func init() {
-	resources = append(resources, func() resource.Resource { return &fwOptionsResource{} })
+	resources = append(resources, func() resource.Resource { return &fwOptionsResource{base: needing("objects.etag")} })
 }
 
 // fwOptionsResource is a firewall's options of a cluster, a node or a guest: only those given are managed.
