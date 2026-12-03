@@ -4,11 +4,18 @@
 package provider
 
 import (
+	"context"
+	"fmt"
+	"net/url"
 	"os"
+	"regexp"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-framework/providerserver"
 	"github.com/hashicorp/terraform-plugin-go/tfprotov6"
+	"github.com/hashicorp/terraform-plugin-testing/terraform"
+
+	"github.com/creator-kz/terraform-provider-tulpar/internal/client"
 )
 
 // The acceptance tests (TF_ACC=1) run against a Tulpar API named by the environment: tests/iac/fake_site.py of
@@ -25,3 +32,38 @@ func testAccPreCheck(t *testing.T) {
 		}
 	}
 }
+
+// testAccClient is a client of the API the acceptance tests run against (to change things behind Terraform's back).
+func testAccClient(t *testing.T) *client.Client {
+	t.Helper()
+	c, err := client.New(client.Config{Endpoint: os.Getenv("TULPAR_API"), App: os.Getenv("TULPAR_APP"),
+		Secret: os.Getenv("TULPAR_SECRET"), CAFile: os.Getenv("TULPAR_CA"), Retries: 3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+// testAccCall makes a call of the API (a deletion or a change made outside Terraform) and fails the test on error.
+func testAccCall(t *testing.T, method, path string, query url.Values, body any) {
+	t.Helper()
+	if _, _, err := testAccClient(t).Change(context.Background(),
+		client.Request{Method: method, Path: path, Query: query, Body: body}); err != nil {
+		t.Fatalf("%s %s: %v", method, path, err)
+	}
+}
+
+// testAccGone checks after destroy that a path answers 404.
+func testAccGone(t *testing.T, paths ...string) func(*terraform.State) error {
+	return func(*terraform.State) error {
+		for _, p := range paths {
+			_, err := testAccClient(t).Do(context.Background(), client.Request{Path: p})
+			if !client.IsNotFound(err) {
+				return fmt.Errorf("%s is still there after destroy (%v)", p, err)
+			}
+		}
+		return nil
+	}
+}
+
+func regexpMust(s string) *regexp.Regexp { return regexp.MustCompile(s) }
