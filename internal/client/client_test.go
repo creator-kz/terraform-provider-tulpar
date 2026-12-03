@@ -14,6 +14,8 @@ import (
 	"encoding/base64"
 	"encoding/pem"
 	"errors"
+	"fmt"
+	"io"
 	"math/big"
 	"net"
 	"net/http"
@@ -336,5 +338,97 @@ func TestACallersKeyIsKept(t *testing.T) {
 	}
 	if got != "TAMGA-2026-0042" {
 		t.Fatalf("key %q", got)
+	}
+}
+
+// TestAnUploadIsSentOnceWithoutAKey: the API refuses an upload with an Idempotency-Key (its body is the file); one
+// whose answer is lost is not sent again (its effect is not known).
+func TestAnUploadIsSentOnceWithoutAKey(t *testing.T) {
+	var keys []string
+	var bodies []string
+	srv, ca := site(t, func(w http.ResponseWriter, r *http.Request) {
+		keys = append(keys, r.Header.Get("Idempotency-Key"))
+		b, _ := io.ReadAll(r.Body)
+		bodies = append(bodies, string(b)+" "+r.Header.Get("Content-Type"))
+		hj, _ := w.(http.Hijacker)
+		conn, _, _ := hj.Hijack()
+		_ = conn.Close()
+	})
+	_, err := newClient(t, srv, ca, &pauses{}).Do(context.Background(), Request{Method: "PUT",
+		Path: "/storages/c1/evi01/local/content/upload/a.iso", Raw: strings.NewReader("the file"),
+		ContentType: "application/octet-stream", Once: true})
+	if err == nil || len(keys) != 1 || keys[0] != "" || bodies[0] != "the file application/octet-stream" {
+		t.Fatalf("%v %q %q", err, keys, bodies)
+	}
+}
+
+// TestAnUploadGoesOnAConnectionOfItsOwn: an upload is not sent again when its connection fails (Once), so it is not
+// sent on an idle connection kept from before, which the API may have closed meanwhile.
+func TestAnUploadGoesOnAConnectionOfItsOwn(t *testing.T) {
+	var mu sync.Mutex
+	opened := 0
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		_, _ = w.Write([]byte(`{"message": "ok"}`))
+	}))
+	srv.Config.ConnState = func(_ net.Conn, s http.ConnState) {
+		if s == http.StateNew {
+			mu.Lock()
+			opened++
+			mu.Unlock()
+		}
+	}
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
+	ca := filepath.Join(t.TempDir(), "ca.pem")
+	if err := os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}),
+		0o600); err != nil {
+		t.Fatal(err)
+	}
+	c := newClient(t, srv, ca, &pauses{})
+	if _, err := c.Do(context.Background(), Request{Path: "/tags"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Do(context.Background(), Request{Method: "PUT", Path: "/storages/c1/n/local/content/upload/a.iso",
+		Raw: strings.NewReader("x"), ContentType: "application/octet-stream", Once: true}); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if opened != 2 {
+		t.Fatalf("%d connections: the upload went on the idle one", opened)
+	}
+}
+
+// TestAnUploadRefusedForNowIsSentAgainWhole: a 429 (or 503) refuses an upload before reading it: it is sent again,
+// the file from its start — the file stays open between the attempts, its length said.
+func TestAnUploadRefusedForNowIsSentAgainWhole(t *testing.T) {
+	var got []string
+	srv, ca := site(t, func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		got = append(got, fmt.Sprintf("%s %d", b, r.ContentLength))
+		if len(got) == 1 {
+			w.Header().Set("Retry-After", "0")
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		_, _ = w.Write([]byte(`{"message": "ok"}`))
+	})
+	file := filepath.Join(t.TempDir(), "a.iso")
+	if err := os.WriteFile(file, []byte("the file"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Open(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if _, err := newClient(t, srv, ca, &pauses{}).Do(context.Background(), Request{Method: "PUT",
+		Path: "/storages/c1/n/local/content/upload/a.iso", Raw: f, ContentType: "application/octet-stream",
+		Once: true}); err != nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprint(got) != "[the file 8 the file 8]" {
+		t.Fatalf("%q", got)
 	}
 }

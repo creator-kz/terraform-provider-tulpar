@@ -50,6 +50,7 @@ type Client struct {
 	cfg  Config
 	base *url.URL
 	http *http.Client
+	once *http.Client // a connection of its own for each request sent once (an upload)
 	auth string
 
 	mu    sync.Mutex
@@ -66,6 +67,9 @@ type Request struct {
 	ContentType string // of Raw
 	IfMatch     string // an ETag read before ("" — none); quoted here
 	Key         string // Idempotency-Key ("" — a new one for each change)
+	// Once: sent without an Idempotency-Key (an upload: the API takes none — its body is the file) and not sent again
+	// when its answer is lost (whether it was made is not known then)
+	Once bool
 }
 
 // Response is an answer of 2xx.
@@ -127,10 +131,13 @@ func New(cfg Config) (*Client, error) {
 	}
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.TLSClientConfig = tlsCfg
+	fresh := transport.Clone()
+	fresh.DisableKeepAlives = true
 	return &Client{
 		cfg:  cfg,
 		base: base,
 		http: &http.Client{Transport: transport, Timeout: cfg.RequestTimeout},
+		once: &http.Client{Transport: fresh, Timeout: cfg.RequestTimeout},
 		auth: "Basic " + base64.StdEncoding.EncodeToString([]byte(cfg.App+":"+cfg.Secret)),
 	}, nil
 }
@@ -206,7 +213,7 @@ func (c *Client) Do(ctx context.Context, req Request) (*Response, error) {
 	}
 	change := method != http.MethodGet && method != http.MethodHead
 	key := req.Key
-	if change && key == "" {
+	if change && key == "" && !req.Once {
 		key = c.newKey()
 	}
 	var payload []byte
@@ -226,18 +233,29 @@ func (c *Client) Do(ctx context.Context, req Request) (*Response, error) {
 			}
 		}
 		var body io.Reader
+		length := int64(-1)
 		switch {
 		case req.Raw != nil:
-			if _, err := req.Raw.Seek(0, io.SeekStart); err != nil {
+			// its length, then its start; the transport closes a body it was given — an open file is wrapped so that
+			// a repeat (after a 429 or a 503) reads it again
+			n, err := req.Raw.Seek(0, io.SeekEnd)
+			if err == nil {
+				length = n
+				_, err = req.Raw.Seek(0, io.SeekStart)
+			}
+			if err != nil {
 				return nil, err
 			}
-			body = req.Raw
+			body = struct{ io.Reader }{req.Raw}
 		case payload != nil:
 			body = bytes.NewReader(payload)
 		}
 		hreq, err := http.NewRequestWithContext(ctx, method, target, body)
 		if err != nil {
 			return nil, err
+		}
+		if length >= 0 {
+			hreq.ContentLength = length
 		}
 		hreq.Header.Set("Authorization", c.auth)
 		hreq.Header.Set("Accept", "application/json")
@@ -247,24 +265,34 @@ func (c *Client) Do(ctx context.Context, req Request) (*Response, error) {
 		} else if payload != nil {
 			hreq.Header.Set("Content-Type", "application/json")
 		}
-		if change {
+		if change && key != "" {
 			hreq.Header.Set("Idempotency-Key", key)
 		}
 		if req.IfMatch != "" {
 			hreq.Header.Set("If-Match", quote(req.IfMatch))
 		}
-		resp, err := c.http.Do(hreq)
+		hc := c.http
+		if req.Once {
+			hc = c.once
+		}
+		resp, err := hc.Do(hreq)
 		if err != nil {
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
 			}
 			last = &lost{fmt.Errorf("tulpar API %s %s: %w", method, req.Path, err)}
+			if req.Once {
+				return nil, last
+			}
 			continue // a read, or a change under its key: repeating it is safe
 		}
 		data, err := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
 		_ = resp.Body.Close()
 		if err != nil {
 			last = &lost{fmt.Errorf("tulpar API %s %s: the answer: %w", method, req.Path, err)}
+			if req.Once {
+				return nil, last
+			}
 			continue
 		}
 		if resp.StatusCode >= 400 {

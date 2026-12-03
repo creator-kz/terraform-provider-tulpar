@@ -12,6 +12,7 @@ import (
 
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 
 	"github.com/creator-kz/terraform-provider-tulpar/internal/client"
@@ -136,4 +137,28 @@ func stringsOf(ctx context.Context, s types.Set, diags *diag.Diagnostics) []stri
 	}
 	diags.Append(s.ElementsAs(ctx, &out, false)...)
 	return out
+}
+
+// keep* plan an unknown computed value as the state's when the state has one: like UseStateForUnknown, but an
+// element new in a list (no value in the state) stays unknown instead of being planned null.
+type keepString struct{}
+type keepBool struct{}
+
+func (keepString) Description(context.Context) string { return "the state's value while unchanged" }
+func (keepString) MarkdownDescription(context.Context) string {
+	return "the state's value while unchanged"
+}
+func (keepString) PlanModifyString(_ context.Context, req planmodifier.StringRequest, resp *planmodifier.StringResponse) {
+	if !req.State.Raw.IsNull() && req.PlanValue.IsUnknown() && !req.ConfigValue.IsUnknown() && !req.StateValue.IsNull() {
+		resp.PlanValue = req.StateValue
+	}
+}
+func (keepBool) Description(context.Context) string { return "the state's value while unchanged" }
+func (keepBool) MarkdownDescription(context.Context) string {
+	return "the state's value while unchanged"
+}
+func (keepBool) PlanModifyBool(_ context.Context, req planmodifier.BoolRequest, resp *planmodifier.BoolResponse) {
+	if !req.State.Raw.IsNull() && req.PlanValue.IsUnknown() && !req.ConfigValue.IsUnknown() && !req.StateValue.IsNull() {
+		resp.PlanValue = req.StateValue
+	}
 }

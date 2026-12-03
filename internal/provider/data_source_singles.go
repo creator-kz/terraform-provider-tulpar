@@ -89,7 +89,7 @@ func (d *licenceDataSource) Read(ctx context.Context, _ datasource.ReadRequest, 
 
 type vmDataSource struct{ c *client.Client }
 
-type vmModel struct {
+type vmReadModel struct {
 	ID       types.String `tfsdk:"id"`
 	Cluster  types.String `tfsdk:"cluster"`
 	VMID     types.Int64  `tfsdk:"vmid"`
@@ -156,7 +156,7 @@ func (d *vmDataSource) Read(ctx context.Context, req datasource.ReadRequest, res
 		resp.Diagnostics.AddError("The provider is not configured", "Configure the provider «tulpar» first.")
 		return
 	}
-	var m vmModel
+	var m vmReadModel
 	resp.Diagnostics.Append(req.Config.Get(ctx, &m)...)
 	if resp.Diagnostics.HasError() {
 		return
@@ -204,7 +204,7 @@ func (d *vmDataSource) Read(ctx context.Context, req datasource.ReadRequest, res
 	}
 	tags, diags := types.ListValueFrom(ctx, types.StringType, nonNil(row.Tags))
 	resp.Diagnostics.Append(diags...)
-	resp.Diagnostics.Append(resp.State.Set(ctx, vmModel{
+	resp.Diagnostics.Append(resp.State.Set(ctx, vmReadModel{
 		ID: types.StringValue(fmt.Sprintf("%s/%d", row.Cluster, row.VMID)), Cluster: types.StringValue(row.Cluster),
 		VMID: types.Int64Value(row.VMID), Name: types.StringValue(row.Name), Node: types.StringValue(row.Node),
 		Pool: types.StringPointerValue(row.Pool), Folder: types.Int64PointerValue(row.Folder), Tags: tags,
