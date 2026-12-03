@@ -114,7 +114,7 @@ func init() {
 				fields: []bkField{{name: "subjects", kind: "list", required: true, re: vdiSubjectRE, unique: true,
 					minItems: 1, reSays: "must be user:<login>@<directory> or group:<group>@<directory>",
 					desc: "`user:<login>@<directory>` and `group:<group>@<directory>`; EVI's own accounts — " +
-						"`@pve`, the system's — `@pam`."}},
+						"`@evi`, the system's — `@pam`."}},
 			}
 		})
 }
@@ -294,8 +294,8 @@ func checkVdiPool(ctx context.Context, cfg getter, diags *diag.Diagnostics) {
 	}
 }
 
-// checkVdiEntitlement: EVI's own directory is «pve» in the site's records — «@evi» would be rewritten and never read
-// back as written.
+// checkVdiEntitlement: the site reads EVI's own accounts as «@evi» — the directory's other, internal name would never
+// be read back as written.
 func checkVdiEntitlement(ctx context.Context, cfg getter, diags *diag.Diagnostics) {
 	var subjects types.List
 	diags.Append(cfg.GetAttribute(ctx, path.Root("subjects"), &subjects)...)
@@ -304,9 +304,9 @@ func checkVdiEntitlement(ctx context.Context, cfg getter, diags *diag.Diagnostic
 	}
 	for i, e := range subjects.Elements() {
 		s, ok := e.(types.String)
-		if ok && !s.IsUnknown() && strings.HasSuffix(s.ValueString(), "@evi") {
-			diags.AddAttributeError(path.Root("subjects").AtListIndex(i), "Write EVI's directory as @pve",
-				"The site keeps EVI's own accounts as <login>@pve: "+strings.TrimSuffix(s.ValueString(), "@evi")+"@pve.")
+		if ok && !s.IsUnknown() && strings.HasSuffix(s.ValueString(), "@pve") {
+			diags.AddAttributeError(path.Root("subjects").AtListIndex(i), "Write EVI's accounts as @evi",
+				"The site reads EVI's own accounts as <login>@evi: "+strings.TrimSuffix(s.ValueString(), "@pve")+"@evi.")
 		}
 	}
 }

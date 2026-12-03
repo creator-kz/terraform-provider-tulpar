@@ -16,7 +16,7 @@ Who may use a pool, a farm, an application or a station group: one entitlement p
 # Who may take the office desktops: the accounting group of the corp directory and one EVI account.
 resource "tulpar_vdi_entitlement" "office" {
   to       = "pool:${tulpar_vdi_pool.office.name}"
-  subjects = ["group:accounting@corp", "user:auditor@pve"]
+  subjects = ["group:accounting@corp", "user:auditor@evi"]
 }
 ```
 
@@ -25,7 +25,7 @@ resource "tulpar_vdi_entitlement" "office" {
 
 ### Required
 
-- `subjects` (List of String) `user:<login>@<directory>` and `group:<group>@<directory>`; EVI's own accounts — `@pve`, the system's — `@pam`.
+- `subjects` (List of String) `user:<login>@<directory>` and `group:<group>@<directory>`; EVI's own accounts — `@evi`, the system's — `@pam`.
 - `to` (String) What it gives: `pool:<name>`, `farm:<name>`, `app:<name>` or `station:<group>`; changing it makes a new entitlement.
 
 ### Read-Only

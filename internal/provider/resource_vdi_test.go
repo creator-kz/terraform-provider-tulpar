@@ -106,7 +106,7 @@ func TestAccVdiPool(t *testing.T) {
 	})
 }
 
-func appCfg(program string) string {
+func appCfg(program, evi string) string {
 	return fmt.Sprintf(`
 resource "tulpar_vdi_app" "word" {
   name    = "acc-word"
@@ -116,9 +116,9 @@ resource "tulpar_vdi_app" "word" {
 
 resource "tulpar_vdi_entitlement" "word" {
   to       = "app:${tulpar_vdi_app.word.name}"
-  subjects = ["user:ivanov@pam", "group:office@corp"]
+  subjects = ["user:ivanov@pam", "group:office@corp", %q]
 }
-`, program)
+`, program, evi)
 }
 
 // TestAccVdiAppAndEntitlement: an application of the site's farm and who may use it (keyed by its target).
@@ -128,14 +128,17 @@ func TestAccVdiAppAndEntitlement(t *testing.T) {
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		CheckDestroy:             testAccGone(t, "/vdi/apps/acc-word", "/vdi/entitlements/app:acc-word"),
 		Steps: []resource.TestStep{
-			{Config: appCfg("||winword"), Check: resource.ComposeAggregateTestCheckFunc(
+			{Config: appCfg("||winword", "user:auditor@evi"), Check: resource.ComposeAggregateTestCheckFunc(
 				resource.TestCheckResourceAttr("tulpar_vdi_app.word", "enabled", "true"),
 				resource.TestCheckResourceAttr("tulpar_vdi_entitlement.word", "id", "app:acc-word"),
-				resource.TestCheckResourceAttr("tulpar_vdi_entitlement.word", "subjects.#", "2"),
+				resource.TestCheckResourceAttr("tulpar_vdi_entitlement.word", "subjects.#", "3"),
+				resource.TestCheckResourceAttr("tulpar_vdi_entitlement.word", "subjects.2", "user:auditor@evi"),
 			)},
 			{ResourceName: "tulpar_vdi_entitlement.word", ImportState: true, ImportStateId: "app:acc-word",
 				ImportStateVerify: true},
-			{Config: appCfg("||winword /safe"),
+			// EVI's accounts are read as «@evi»: the other spelling would never be read back
+			{Config: appCfg("||winword", "user:auditor@pve"), ExpectError: regexpMust(`(?s)auditor@evi`)},
+			{Config: appCfg("||winword /safe", "user:auditor@evi"),
 				Check: resource.TestCheckResourceAttr("tulpar_vdi_app.word", "program", "||winword /safe")},
 		},
 	})
