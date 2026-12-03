@@ -73,5 +73,5 @@ variable "desktop_template" {
 variable "desktop_users" {
   type        = list(string)
   description = "With var.vdi: who may take the desktops — user:<login>@<directory>, group:<group>@<directory>."
-  default     = ["group:shop@pve"]
+  default     = ["group:shop@evi"]
 }
