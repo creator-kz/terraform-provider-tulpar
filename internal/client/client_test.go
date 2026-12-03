@@ -300,6 +300,19 @@ func TestNeedNamesTheCapabilityAndVersion(t *testing.T) {
 	}
 }
 
+// TestNeedNamesTheTulparThatBringsIt: the own backup (1.32) — a site of 1.31 is told to need 1.32.0 and the licence's
+// «backup».
+func TestNeedNamesTheTulparThatBringsIt(t *testing.T) {
+	srv, ca := site(t, func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"api": "v1", "version": "1.31.0", "capabilities": ["pools"]}`))
+	})
+	err := newClient(t, srv, ca, nil).Need(context.Background(), "pools", "backup")
+	if err == nil || !strings.Contains(err.Error(), "lacks backup") || !strings.Contains(err.Error(), "Tulpar 1.32.0 or later") ||
+		!strings.Contains(err.Error(), "function backup") {
+		t.Fatalf("%v", err)
+	}
+}
+
 func TestOldTulparHasNoCapabilities(t *testing.T) {
 	srv, ca := site(t, func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{"api": "v1", "version": "1.30.1", "openapi": "/api/v1/openapi.json"}`))

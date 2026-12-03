@@ -40,7 +40,10 @@ func (c *Client) Index(ctx context.Context) (*Index, error) {
 }
 
 // closedBy names the function of the site's licence a capability needs.
-var closedBy = map[string]string{"ipam": "ipam"}
+var closedBy = map[string]string{"ipam": "ipam", "backup": "backup"}
+
+// since is the Tulpar that brought a capability (the rest came with 1.31.0).
+var since = map[string]string{"backup": "1.32.0"}
 
 // Need is nil when the API has every capability named, else an error naming the missing ones, the site's version
 // and what brings them.
@@ -61,8 +64,14 @@ func (c *Client) Need(ctx context.Context, capabilities ...string) error {
 	if len(missing) == 0 {
 		return nil
 	}
-	text := fmt.Sprintf("the Tulpar API at %s (version %s) lacks %s: it needs Tulpar 1.31.0 or later",
-		c.Endpoint(), orUnknown(idx.Version), strings.Join(missing, ", "))
+	needs := "1.31.0"
+	for _, m := range missing {
+		if v, ok := since[m]; ok && v > needs { // the versions compared are all 1.3x.0
+			needs = v
+		}
+	}
+	text := fmt.Sprintf("the Tulpar API at %s (version %s) lacks %s: it needs Tulpar %s or later",
+		c.Endpoint(), orUnknown(idx.Version), strings.Join(missing, ", "), needs)
 	if len(licence) > 0 {
 		text += fmt.Sprintf(" and the site licence's function %s", strings.Join(licence, ", "))
 	}
