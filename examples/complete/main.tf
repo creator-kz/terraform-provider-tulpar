@@ -1,7 +1,7 @@
 # A small shop on Tulpar VE: its own pool, folder and tag; its network (an SDN VLAN zone, a VNet and a subnet); two
 # web VMs from a cloud image set up by cloud-init, kept on different nodes by DRS where the cluster has them, the first
 # under HA; a cache in a container; the web servers' firewall as a security group; with var.backup, its backups copied
-# off the node every night.
+# off the node every night; with var.vdi, desktops for its staff cloned from a template.
 
 locals {
   gateway = cidrhost(var.network, 1)
@@ -173,4 +173,26 @@ resource "tulpar_backup_policy" "shop" {
   guests   = { tags = [tulpar_tag.shop.name] }
   schedule = "daily"
   keep     = { daily = 7 }
+}
+
+# The staff's desktops (var.vdi): linked clones of the desktop template, any free one to a user of the group, made anew
+# after they leave; three kept ready.
+
+resource "tulpar_vdi_pool" "shop" {
+  count     = var.vdi ? 1 : 0
+  name      = "shop-desks"
+  title     = "Shop desktops"
+  cluster   = var.cluster
+  type      = "automated"
+  template  = var.desktop_template
+  protocols = ["spice", "html5"]
+  max       = 10
+  min       = 3
+  spare     = 3
+}
+
+resource "tulpar_vdi_entitlement" "shop" {
+  count    = var.vdi ? 1 : 0
+  to       = "pool:${tulpar_vdi_pool.shop[0].name}"
+  subjects = var.desktop_users
 }

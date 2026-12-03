@@ -57,3 +57,21 @@ variable "backup" {
   description = "Copy the shop's backups off its node (Tulpar 1.32+, the site licence's function backup, the component «Backup» on)."
   default     = false
 }
+
+variable "vdi" {
+  type        = bool
+  description = "Desktops for the shop's staff (Tulpar 1.33+, the site licence's function vdi, VDI on at the site)."
+  default     = false
+}
+
+variable "desktop_template" {
+  type        = number
+  description = "With var.vdi: the VMID of the desktops' template (a VM template of the cluster)."
+  default     = null
+}
+
+variable "desktop_users" {
+  type        = list(string)
+  description = "With var.vdi: who may take the desktops — user:<login>@<directory>, group:<group>@<directory>."
+  default     = ["group:shop@pve"]
+}

@@ -2,16 +2,16 @@
 
 The provider `creator-kz/tulpar` describes a site of [Tulpar VE](https://github.com/creator-kz) as code: VMs and
 containers, SDN, the firewall, HA, availability groups, DRS, node networks, images in storages, pools, folders, tags,
-the fabric IPAM, roles, bindings, API applications, event subscriptions and, from 0.2.0, the site's own backup. It works with OpenTofu ≥ 1.6 and
-Terraform ≥ 1.5 (plugin protocol 6) and talks only to Tulpar's integration API (`/api/v1`, port 8444 of the console's
-address) as an application of Tulpar.
+the fabric IPAM, roles, bindings, API applications, event subscriptions, from 0.2.0 the site's own backup and from
+0.3.0 VDI. It works with OpenTofu ≥ 1.6 and Terraform ≥ 1.5 (plugin protocol 6) and talks only to Tulpar's integration
+API (`/api/v1`, port 8444 of the console's address) as an application of Tulpar.
 
 ```hcl
 terraform {
   required_providers {
     tulpar = {
       source  = "creator-kz/tulpar"
-      version = "~> 0.2"
+      version = "~> 0.3"
     }
   }
 }
@@ -38,6 +38,7 @@ environments, import of an existing site, pipelines, secrets) ships with Tulpar 
 |---|---|---|
 | 0.1.x | 1.31.0 or later | the capabilities `bindings.ids`, `firewall.rules.replace`, `pools`, `folders`, `tags`, `vms.cloudinit`, `objects.etag`; `ipam` (the site licence's function) for the IPAM resources |
 | 0.2.x | 1.32.0 or later | the same; `backup` (the site licence's function) for the backup resources and data sources |
+| 0.3.x | 1.33.0 or later | the same; `vdi` (the site licence's function) for the VDI resources and data sources |
 
 ## Development
 

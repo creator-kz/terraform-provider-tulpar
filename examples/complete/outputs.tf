@@ -12,3 +12,8 @@ output "backup_policy" {
   description = "The policy copying the shop's backups (none unless var.backup)."
   value       = var.backup ? tulpar_backup_policy.shop[0].id : null
 }
+
+output "vdi_pool" {
+  description = "The staff's pool of desktops (none unless var.vdi)."
+  value       = var.vdi ? tulpar_vdi_pool.shop[0].id : null
+}

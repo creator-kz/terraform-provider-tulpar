@@ -7,3 +7,5 @@ container_template = "local:vztmpl/debian-13-standard_13.1-1_amd64.tar.zst"
 ssh_key            = "ssh-ed25519 AAAA... ops@corp"
 # start            = false   # make the guests and leave them stopped
 # backup           = true    # Tulpar 1.32+: copy the shop's backups to USB disks of the node
+# vdi              = true    # Tulpar 1.33+: desktops for the staff, cloned from the template below
+# desktop_template = 9000

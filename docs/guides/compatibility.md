@@ -11,6 +11,7 @@ description: |-
 |---|---|---|
 | 0.1.x | 1.31.0 or later | the capabilities `bindings.ids`, `firewall.rules.replace`, `pools`, `folders`, `tags`, `vms.cloudinit`, `objects.etag`; `ipam` (the site licence's function) for the IPAM resources |
 | 0.2.x | 1.32.0 or later | the same; `backup` (the site licence's function) for the backup resources and data sources |
+| 0.3.x | 1.33.0 or later | the same; `vdi` (the site licence's function) for the VDI resources and data sources |
 
 The provider reads the API's capabilities (`GET /api/v1/`) when it starts and at each plan of a resource: a resource
 whose capability the site lacks fails at plan with what it needs — «the Tulpar API at … (version …) lacks …: it needs

@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.3.0 (2026-12-03)
+
+For Tulpar VE 1.33.0 or later: VDI.
+
+* Resources: `tulpar_vdi_pool`, `tulpar_vdi_farm`, `tulpar_vdi_app`, `tulpar_vdi_station_group`,
+  `tulpar_vdi_client_policy`, `tulpar_vdi_entitlement` — each read with the ETag of its entry in the site's seed,
+  changed whole under `If-Match`, imported by its name (an entitlement — by its target, `pool:office`); a pool's
+  destruction confirms its name. `tulpar_vdi_settings` — the portal, the gateways, the sessions' policies and the thin
+  clients, one per site; destroying it leaves them as they are.
+* Data sources: `tulpar_vdi_desktops` (a pool's desktops), `tulpar_vdi_sessions`, `tulpar_vdi_devices` (thin clients).
+* What the site would rewrite is refused at plan with the form it keeps (a MAC address in lower case with colons, EVI's
+  accounts as `@evi`, a station's `enabled` only `false`): a value read back otherwise fails the apply.
+* A computed value the site works out from another is planned anew when that one changes (a pool's `refresh` with its
+  `assignment`, its `vmid_start` with its `cluster`), not kept from the state.
+* `examples/complete`: `vdi = true` gives the shop's staff a floating pool of desktops cloned from a template and its
+  entitlement.
+* A missing capability names the Tulpar that brings it (`vdi` — 1.33.0) and the licence's function.
+
 ## 0.2.0 (2026-12-03)
 
 For Tulpar VE 1.32.0 or later: the site's own backup.
