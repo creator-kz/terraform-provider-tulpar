@@ -30,6 +30,10 @@ For Tulpar VE 1.37.0 or later: the console's settings, on-call duty, GSM, the li
 * The data sources `tulpar_oncall_duty` (who is on duty now and in the next two weeks, the escalations open — never a
   phone) and `tulpar_updates` (the nodes' releases, the mirror's, the update that runs). Downloading a release and
   updating the site are actions of the API (`POST /updates/check`, `POST /updates/plan`, `POST /updates/apply`).
+* Several `tulpar_settings` of one section, each with keys of its own: their changes follow one another, each with
+  the section's ETag as it is then (two of them broke each other's apply with 412); a managed key changed in the
+  console after the plan still refuses the apply. A key the section does not have, or a write-only key among the
+  values, is refused before the plan (a plan shows the values in the clear).
 * A missing capability names the Tulpar that brings it (`settings`, `notify`, `oncall`, `gsm`, `licence.keys`,
   `updates`, `ai` — 1.37.0) and the licence's function (`oncall`, `gsm`, `updates`, `ai`).
 * The compatibility guide has the row of 0.7.x.

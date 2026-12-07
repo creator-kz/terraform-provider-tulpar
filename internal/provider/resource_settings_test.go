@@ -4,6 +4,7 @@
 package provider
 
 import (
+	"context"
 	"fmt"
 	"testing"
 
@@ -62,6 +63,18 @@ resource "tulpar_settings" "bad" {
   section = "notify"
   values  = { repeat_hours = null }
 }`, PlanOnly: true, ExpectError: regexpMust(`Leave the key out`)},
+			// a write-only key among the values is refused before the plan could show it; so is a key the section
+			// does not have
+			{Config: `
+resource "tulpar_settings" "bad" {
+  section = "notify"
+  values  = { smtp_password = "plan-leak-1" }
+}`, PlanOnly: true, ExpectError: regexpMust(`(?s)values.smtp_password.*write-only: give it in secrets_wo`)},
+			{Config: `
+resource "tulpar_settings" "bad" {
+  section = "notify"
+  values  = { repeat_hourz = 12 }
+}`, PlanOnly: true, ExpectError: regexpMust(`(?s)The section notify has no repeat_hourz`)},
 			{Config: fmt.Sprintf(notifySettingsCfg, `min_severity = "critical"`), Check: resource.ComposeAggregateTestCheckFunc(
 				resource.TestCheckResourceAttr("tulpar_settings.notify", "id", "notify"),
 				resource.TestCheckResourceAttr("tulpar_settings.notify", "values.repeat_hours", "12"),
@@ -97,6 +110,47 @@ resource "tulpar_settings" "bad" {
 				}},
 		},
 	})
+}
+
+// TestAccSettingsTwoOfOneSection: two resources of one section, each with keys of its own, are made and changed in one
+// apply (each change waits for the other's and carries the section's ETag as it is then); a managed key the console
+// changed after the plan still refuses the apply.
+func TestAccSettingsTwoOfOneSection(t *testing.T) {
+	two := func(repeat, ack int) string {
+		return fmt.Sprintf(`
+resource "tulpar_settings" "repeat" {
+  section = "notify"
+  values  = { repeat_hours = %d }
+}
+
+resource "tulpar_settings" "ack" {
+  section = "notify"
+  values  = { ack_hours = %d }
+}`, repeat, ack)
+	}
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{Config: two(10, 30), Check: testAccSettingsSays(t, "notify", map[string]any{"repeat_hours": 10.0,
+				"ack_hours": 30.0})},
+			{Config: two(11, 31), Check: testAccSettingsSays(t, "notify", map[string]any{"repeat_hours": 11.0,
+				"ack_hours": 31.0})},
+			{Config: two(12, 31), ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
+				settingsChangedBetween{t: t, values: map[string]any{"repeat_hours": 99}}}},
+				ExpectError: regexpMust(`(?s)repeat_hours.*changed in the console since the plan`)},
+		},
+	})
+}
+
+// settingsChangedBetween changes keys of the section notify after Terraform's plan and before its apply.
+type settingsChangedBetween struct {
+	t      *testing.T
+	values map[string]any
+}
+
+func (c settingsChangedBetween) CheckPlan(_ context.Context, _ plancheck.CheckPlanRequest, _ *plancheck.CheckPlanResponse) {
+	testAccCall(c.t, "PATCH", "/settings/notify", nil, map[string]any{"values": c.values})
 }
 
 // TestAccSettingsSecret: a section's write-only keys written when the version changes, never in the state; a plain

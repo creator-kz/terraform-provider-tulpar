@@ -8,6 +8,8 @@ import (
 	"net/url"
 	"regexp"
 	"sort"
+	"strings"
+	"sync"
 
 	"github.com/hashicorp/terraform-plugin-framework-validators/mapvalidator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
@@ -37,7 +39,11 @@ type settingsResource struct{ base }
 var (
 	_ resource.ResourceWithImportState    = &settingsResource{}
 	_ resource.ResourceWithValidateConfig = &settingsResource{}
+	_ resource.ResourceWithModifyPlan     = &settingsResource{}
 )
+
+// settingsKeys: the keys of each section of an API's settings (true — write-only), read once per endpoint.
+var settingsKeys sync.Map // endpoint → map[string]map[string]bool
 
 type settingsModel struct {
 	ID               types.String  `tfsdk:"id"`
@@ -65,7 +71,9 @@ func (r *settingsResource) Schema(_ context.Context, _ resource.SchemaRequest, r
 			"written; the keys it does not name stay as the console has them; a key taken out of `values` goes back " +
 			"to the site's default. The write-only keys (passwords, tokens) are written only through `secrets_wo`. " +
 			"Destroying the resource leaves the settings as they are. Rights: «Настройки консоли» " +
-			"(settings.manage) at «/». Each change carries the ETag read.",
+			"(settings.manage) at «/». Several resources may share a section, each with keys of its own: their changes " +
+			"follow one another, each with the section's ETag as it is then; a managed key changed in the console " +
+			"after the plan refuses the apply.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{Computed: true, PlanModifiers: keepID, MarkdownDescription: "The section."},
 			"section": schema.StringAttribute{Required: true, PlanModifiers: replace,
@@ -115,6 +123,81 @@ func (r *settingsResource) ValidateConfig(ctx context.Context, req resource.Vali
 	}
 }
 
+// sectionKeys reads the settings' schema (GET /settings/schema) once: section → key → write-only.
+func (r *settingsResource) sectionKeys(ctx context.Context, diags *diag.Diagnostics) map[string]map[string]bool {
+	if v, ok := settingsKeys.Load(r.c.Endpoint()); ok {
+		return v.(map[string]map[string]bool)
+	}
+	resp, err := r.c.Do(ctx, client.Request{Path: "/settings/schema"})
+	var doc struct {
+		Properties map[string]struct {
+			Properties map[string]struct {
+				WriteOnly bool `json:"writeOnly"`
+			} `json:"properties"`
+		} `json:"properties"`
+	}
+	if err == nil {
+		err = resp.JSON(&doc)
+	}
+	if err != nil {
+		fail(diags, "Cannot read the settings' schema", err)
+		return nil
+	}
+	out := map[string]map[string]bool{}
+	for sec, spec := range doc.Properties {
+		out[sec] = map[string]bool{}
+		for k, v := range spec.Properties {
+			out[sec][k] = v.WriteOnly
+		}
+	}
+	settingsKeys.Store(r.c.Endpoint(), out)
+	return out
+}
+
+// ModifyPlan: the site's capability; a key the section does not have, or a write-only key among the values, is
+// refused before the plan — the plan would show a write-only value in the clear.
+func (r *settingsResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
+	r.planNeeds(ctx, req, resp)
+	if resp.Diagnostics.HasError() || req.Plan.Raw.IsNull() || r.c == nil {
+		return
+	}
+	var section types.String
+	var values types.Dynamic
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("section"), &section)...)
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("values"), &values)...)
+	if resp.Diagnostics.HasError() || !known(section) || values.IsNull() || values.IsUnknown() ||
+		values.IsUnderlyingValueUnknown() {
+		return
+	}
+	attrs, err := objectAttrs(values)
+	if err != nil {
+		return // ValidateConfig says it
+	}
+	all := r.sectionKeys(ctx, &resp.Diagnostics)
+	if all == nil {
+		return
+	}
+	keys, ok := all[section.ValueString()]
+	if !ok {
+		resp.Diagnostics.AddAttributeError(path.Root("section"), "No such section", "The console's settings have no "+
+			"section "+section.ValueString()+" (GET /settings/schema lists them).")
+		return
+	}
+	for _, k := range keysOf(attrs) {
+		writeOnly, has := keys[k]
+		at := path.Root("values").AtMapKey(k)
+		switch {
+		case !has:
+			resp.Diagnostics.AddAttributeError(at, "No such key", "The section "+section.ValueString()+" has no "+k+
+				" (GET /settings/schema lists its keys).")
+		case writeOnly:
+			resp.Diagnostics.AddAttributeError(at, "A write-only key among the values", "values."+k+" is "+
+				"write-only: give it in secrets_wo (with secrets_wo_version), never in values — a plan shows the "+
+				"values in the clear.")
+		}
+	}
+}
+
 func keysOf[V any](m map[string]V) []string {
 	keys := make([]string, 0, len(m))
 	for k := range m {
@@ -126,8 +209,8 @@ func keysOf[V any](m map[string]V) []string {
 
 func (r *settingsResource) path(section string) string { return "/settings/" + url.PathEscape(section) }
 
-// get reads a section and keeps its ETag.
-func (r *settingsResource) get(ctx context.Context, section string, p private, diags *diag.Diagnostics) (*sectionRead, bool) {
+// get reads a section (and, with p, its ETag into p).
+func (r *settingsResource) get(ctx context.Context, section string, p *string, diags *diag.Diagnostics) (*sectionRead, bool) {
 	resp, err := r.c.Do(ctx, client.Request{Path: r.path(section)})
 	if err != nil {
 		if client.IsNotFound(err) {
@@ -142,14 +225,14 @@ func (r *settingsResource) get(ctx context.Context, section string, p private, d
 		return nil, true
 	}
 	if p != nil {
-		keepETag(ctx, p, resp.ETag, diags)
+		*p = resp.ETag
 	}
 	return &got, true
 }
 
 // read sets the state from the site: each managed key's value — the state's own while the site's equals it.
-func (r *settingsResource) read(ctx context.Context, m *settingsModel, p private, diags *diag.Diagnostics) bool {
-	got, ok := r.get(ctx, m.Section.ValueString(), p, diags)
+func (r *settingsResource) read(ctx context.Context, m *settingsModel, diags *diag.Diagnostics) bool {
+	got, ok := r.get(ctx, m.Section.ValueString(), nil, diags)
 	if !ok || got == nil {
 		return ok
 	}
@@ -231,6 +314,46 @@ func (r *settingsResource) patch(ctx context.Context, plan, state *settingsModel
 	}
 }
 
+// change saves the plan's keys under the section's hold (the changes of several resources of one section follow one
+// another), with the section's ETag as it is now; a key the state managed and the console changed since the plan
+// refuses the change — the plan the person approved was made of the value it read.
+func (r *settingsResource) change(ctx context.Context, plan, state *settingsModel, secrets map[string]any,
+	diags *diag.Diagnostics) {
+	section := plan.Section.ValueString()
+	release, err := hold(ctx, "settings:"+section)
+	if err != nil {
+		diags.AddError("Cannot save the settings' section "+section, err.Error())
+		return
+	}
+	defer release()
+	var etag string
+	got, ok := r.get(ctx, section, &etag, diags)
+	if diags.HasError() {
+		return
+	}
+	if !ok || got == nil {
+		diags.AddAttributeError(path.Root("section"), "No such section",
+			"the console's settings have no section "+section+" (GET /settings/schema lists them)")
+		return
+	}
+	if state != nil && known(state.Values) {
+		was, _ := objectAttrs(state.Values)
+		var moved []string
+		for _, k := range keysOf(was) {
+			j, err := jsonOfValue(was[k])
+			if site, has := got.Values[k]; err == nil && has && !jsonEqual(j, site) {
+				moved = append(moved, "values."+k)
+			}
+		}
+		if len(moved) > 0 {
+			diags.AddError("Changed since the plan", strings.Join(moved, ", ")+" changed in the console since the "+
+				"plan: run plan again to see the change, then apply.")
+			return
+		}
+	}
+	r.patch(ctx, plan, state, secrets, etag, diags)
+}
+
 // secrets: the write-only keys of the configuration (an empty value — removed).
 func (r *settingsResource) secrets(ctx context.Context, cfg getter, diags *diag.Diagnostics) map[string]any {
 	var m types.Map
@@ -252,21 +375,11 @@ func (r *settingsResource) Create(ctx context.Context, req resource.CreateReques
 	if resp.Diagnostics.HasError() || !r.ready(ctx, &resp.Diagnostics) {
 		return
 	}
-	got, ok := r.get(ctx, m.Section.ValueString(), resp.Private, &resp.Diagnostics)
+	r.change(ctx, &m, nil, r.secrets(ctx, req.Config, &resp.Diagnostics), &resp.Diagnostics)
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	if !ok || got == nil {
-		resp.Diagnostics.AddAttributeError(path.Root("section"), "No such section",
-			"the console's settings have no section "+m.Section.ValueString()+" (GET /settings/schema lists them)")
-		return
-	}
-	r.patch(ctx, &m, nil, r.secrets(ctx, req.Config, &resp.Diagnostics), etagOf(ctx, resp.Private),
-		&resp.Diagnostics)
-	if resp.Diagnostics.HasError() {
-		return
-	}
-	if r.read(ctx, &m, resp.Private, &resp.Diagnostics) {
+	if r.read(ctx, &m, &resp.Diagnostics) {
 		resp.Diagnostics.Append(resp.State.Set(ctx, m)...)
 	}
 }
@@ -277,7 +390,7 @@ func (r *settingsResource) Read(ctx context.Context, req resource.ReadRequest, r
 	if resp.Diagnostics.HasError() || !r.ready(ctx, &resp.Diagnostics) {
 		return
 	}
-	if !r.read(ctx, &m, resp.Private, &resp.Diagnostics) {
+	if !r.read(ctx, &m, &resp.Diagnostics) {
 		resp.State.RemoveResource(ctx)
 		return
 	}
@@ -295,11 +408,11 @@ func (r *settingsResource) Update(ctx context.Context, req resource.UpdateReques
 	if versionChanged(ctx, req.State, req.Plan, "secrets_wo_version", &resp.Diagnostics) {
 		secrets = r.secrets(ctx, req.Config, &resp.Diagnostics)
 	}
-	r.patch(ctx, &m, &was, secrets, etagOf(ctx, req.Private), &resp.Diagnostics)
+	r.change(ctx, &m, &was, secrets, &resp.Diagnostics)
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	if r.read(ctx, &m, resp.Private, &resp.Diagnostics) {
+	if r.read(ctx, &m, &resp.Diagnostics) {
 		resp.Diagnostics.Append(resp.State.Set(ctx, m)...)
 	}
 }

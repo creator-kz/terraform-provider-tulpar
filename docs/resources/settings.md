@@ -3,12 +3,12 @@
 page_title: "tulpar_settings Resource - tulpar"
 subcategory: ""
 description: |-
-  A section of the console's settings («Настройки»): the keys values names are kept as written; the keys it does not name stay as the console has them; a key taken out of values goes back to the site's default. The write-only keys (passwords, tokens) are written only through secrets_wo. Destroying the resource leaves the settings as they are. Rights: «Настройки консоли» (settings.manage) at «/». Each change carries the ETag read.
+  A section of the console's settings («Настройки»): the keys values names are kept as written; the keys it does not name stay as the console has them; a key taken out of values goes back to the site's default. The write-only keys (passwords, tokens) are written only through secrets_wo. Destroying the resource leaves the settings as they are. Rights: «Настройки консоли» (settings.manage) at «/». Several resources may share a section, each with keys of its own: their changes follow one another, each with the section's ETag as it is then; a managed key changed in the console after the plan refuses the apply.
 ---
 
 # tulpar_settings (Resource)
 
-A section of the console's settings («Настройки»): the keys `values` names are kept as written; the keys it does not name stay as the console has them; a key taken out of `values` goes back to the site's default. The write-only keys (passwords, tokens) are written only through `secrets_wo`. Destroying the resource leaves the settings as they are. Rights: «Настройки консоли» (settings.manage) at «/». Each change carries the ETag read.
+A section of the console's settings («Настройки»): the keys `values` names are kept as written; the keys it does not name stay as the console has them; a key taken out of `values` goes back to the site's default. The write-only keys (passwords, tokens) are written only through `secrets_wo`. Destroying the resource leaves the settings as they are. Rights: «Настройки консоли» (settings.manage) at «/». Several resources may share a section, each with keys of its own: their changes follow one another, each with the section's ETag as it is then; a managed key changed in the console after the plan refuses the apply.
 
 ## Example Usage
 
