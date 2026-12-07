@@ -247,13 +247,20 @@ resource "tulpar_puppet_environment" "acc" {
   name     = "acc_test"
   deploy   = true
   files = {
-    "manifests/site.pp" = "node default { include profile::base }\n"
+    "manifests/site.pp" = "%s"
     "data/common.yaml"  = "%s"
   }
 }`
 
+// siteOK is a manifest the fake Puppet server deploys; siteBroken one it refuses (its check of the code).
+const (
+	siteOK     = `node default { include profile::base }\n`
+	siteBroken = `class broken() {}\n`
+)
+
 // TestAccPuppetEnvironmentFiles: an environment's code written and deployed at each change (the apply waits for the
-// deployment); a manifest the console finds broken is refused before anything is written.
+// deployment); a deployment the server refuses fails the apply and is planned again; a YAML the console finds broken
+// is refused before anything is written.
 func TestAccPuppetEnvironmentFiles(t *testing.T) {
 	resource.Test(t, resource.TestCase{
 		PreCheck:                 func() { testAccPreCheck(t) },
@@ -266,7 +273,7 @@ resource "tulpar_puppet_environment" "acc" {
   name     = "acc_test"
   url      = "https://git.example.kz/p.git"
 }`, PlanOnly: true, ExpectError: regexpMust(`Not of a local environment`)},
-			{Config: fmt.Sprintf(puppetEnvCfg, `motd: hello\n`), Check: resource.ComposeAggregateTestCheckFunc(
+			{Config: fmt.Sprintf(puppetEnvCfg, siteOK, `motd: hello\n`), Check: resource.ComposeAggregateTestCheckFunc(
 				resource.TestCheckResourceAttr("tulpar_puppet_environment.acc", "id", "pup/acc_test"),
 				resource.TestCheckResourceAttr("tulpar_puppet_environment.acc", "files.%", "2"),
 				func(_ *terraform.State) error {
@@ -278,8 +285,11 @@ resource "tulpar_puppet_environment" "acc" {
 					return nil
 				},
 			)},
-			{Config: fmt.Sprintf(puppetEnvCfg, `motd: [unclosed\n`), ExpectError: regexpMust(`ошибка YAML|YAML`)},
-			{Config: fmt.Sprintf(puppetEnvCfg, `motd: again\n`), Check: resource.TestCheckResourceAttr(
+			{Config: fmt.Sprintf(puppetEnvCfg, siteBroken, `motd: hello\n`),
+				ExpectError: regexpMust(`не прошёл проверку|did not pass`)},
+			{Config: fmt.Sprintf(puppetEnvCfg, siteBroken, `motd: hello\n`), PlanOnly: true, ExpectNonEmptyPlan: true},
+			{Config: fmt.Sprintf(puppetEnvCfg, siteOK, `motd: [unclosed\n`), ExpectError: regexpMust(`ошибка YAML|YAML`)},
+			{Config: fmt.Sprintf(puppetEnvCfg, siteOK, `motd: again\n`), Check: resource.TestCheckResourceAttr(
 				"tulpar_puppet_environment.acc", "files.data/common.yaml", "motd: again\n")},
 		},
 	})

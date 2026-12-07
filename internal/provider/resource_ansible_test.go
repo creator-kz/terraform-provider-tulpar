@@ -188,6 +188,11 @@ func TestAccAnsibleProjectFiles(t *testing.T) {
 		CheckDestroy:             testAccGone(t, "/cm/ansible/projects/acc-base"),
 		Steps: []resource.TestStep{
 			{Config: `
+resource "tulpar_ansible_project" "crlf" {
+  name  = "acc-crlf"
+  files = { "site.yml" = "- hosts: all\r\n" }
+}`, PlanOnly: true, ExpectError: regexpMust(`CRLF line ends`)},
+			{Config: `
 resource "tulpar_ansible_project" "git" {
   name   = "acc-git"
   source = "git"
@@ -306,6 +311,47 @@ resource "tulpar_ansible_inventory" "outside" {
   description = "made in the console"
 }`, ConfigPlanChecks: resource.ConfigPlanChecks{PostApplyPostRefresh: []plancheck.PlanCheck{
 				plancheck.ExpectEmptyPlan()}}},
+		},
+	})
+}
+
+// TestAccAnsibleCredentialImportKeepsItsKey: an SSH key pair the console made, imported with `generate_key = true`
+// in its configuration, is kept — the import changes it in place, it does not make a new pair the hosts do not know.
+func TestAccAnsibleCredentialImportKeepsItsKey(t *testing.T) {
+	cfg := `
+import {
+  to = tulpar_ansible_credential.gen
+  id = "acc-gen"
+}
+
+resource "tulpar_ansible_credential" "gen" {
+  name         = "acc-gen"
+  kind         = "ssh"
+  user         = "deploy"
+  generate_key = true
+}`
+	var key string
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		CheckDestroy:             testAccGone(t, "/cm/ansible/credentials/acc-gen"),
+		Steps: []resource.TestStep{
+			{PreConfig: func() {
+				_, _ = testAccClient(t).Do(context.Background(), client.Request{Method: "DELETE",
+					Path: "/cm/ansible/credentials/acc-gen"}) // a run before may have left it
+				testAccCall(t, "PUT", "/cm/ansible/credentials/acc-gen", nil,
+					map[string]any{"kind": "ssh", "user": "deploy", "generate": true, "existing": false})
+				var got map[string]any
+				testAccGet(t, "/cm/ansible/credentials/acc-gen", &got)
+				key, _ = got["public_key"].(string)
+			}, Config: cfg, ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
+				plancheck.ExpectResourceAction("tulpar_ansible_credential.gen", plancheck.ResourceActionUpdate)}},
+				Check: func(s *terraform.State) error {
+					if got := attrOf(s, "tulpar_ansible_credential.gen", "public_key"); key == "" || got != key {
+						return fmt.Errorf("the key pair changed: %q, was %q", got, key)
+					}
+					return nil
+				}},
 		},
 	})
 }

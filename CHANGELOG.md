@@ -9,19 +9,25 @@ For Tulpar VE 1.35.0 or later: configuration management — Ansible, Jenkins and
   makes — `generate_key`, its `public_key` read back), `tulpar_ansible_project` (its files kept in the console —
   `files`, path → content, the files it does not name left — or a Git repository), `tulpar_ansible_template` and
   `tulpar_ansible_schedule`; the data source `tulpar_ansible_runs`. A definition others use is not deleted (409).
+  An imported credential whose key pair the console made keeps it (`generate_key` taken as planned, not a new pair).
 * Jenkins: `tulpar_jenkins_pipeline` — saved in Jenkins first, its Jenkinsfile inline or from Git, its parameters in
   their order, `enabled`; a job made in Jenkins not by the console is not taken over. `tulpar_jenkins_credential` —
   written to Jenkins only, never read back: any change makes it anew with `secret_wo` (Terraform 1.11+).
 * Puppet: `tulpar_puppet_group` (the classification in order: a new group last), `tulpar_puppet_node` (a node's own
   settings), `tulpar_puppet_environment` (its code in the console — `files` — or from Git; `deploy = true` deploys it
-  at each change and waits for the job) and `tulpar_puppet_autosign` (destroying it turns autosigning off). A
-  classification the server did not take is kept in the console and said as a warning.
+  at each change and waits for the job; a deployment the server refused fails the apply and is planned again) and
+  `tulpar_puppet_autosign` (destroying it turns autosigning off). A classification the server did not take is kept
+  in the console and said as a warning.
 * The data source `tulpar_cm_instances` — Ansible's runners, Jenkins' instances and Puppet's servers.
 * `tulpar_service` makes the instances of `ansible`, `jenkins` (`agents`, `agent_size`) and `puppet` (`autosign`).
 * The definitions' fields have the site's defaults: a field taken out of the configuration is set back, not kept.
 * What the site would keep otherwise than given is refused at plan: a Jenkinsfile or Puppet's YAML with CR line ends,
   Jenkins' cron with spaces around it, a description over 300 characters (a pipeline's — 500), a flag parameter
   without `"true"`/`"false"`, choices of what is not a choice.
+* A definition the site answers only in part (an application without `cm.run`: what the automation is made of left
+  out) is refused at read, naming the privilege, instead of planning the missing fields at every run.
+* A project's or an environment's file with CRLF line ends (the site keeps it with LF) is refused at plan, instead of
+  being written again at every apply.
 * A missing capability names the Tulpar that brings it (`cm` — 1.35.0) and the licence's function.
 
 ## 0.4.0 (2026-12-07)

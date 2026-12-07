@@ -200,7 +200,13 @@ func (f bkField) attribute() schema.Attribute {
 		if comp {
 			pm = append(pm, boolplanmodifier.UseStateForUnknown())
 		}
-		if f.replace {
+		switch {
+		case f.replace && f.createOnly: // imported, the state has none: taken as planned, the object kept
+			pm = append(pm, boolplanmodifier.RequiresReplaceIf(func(_ context.Context, req planmodifier.BoolRequest,
+				resp *boolplanmodifier.RequiresReplaceIfFuncResponse) {
+				resp.RequiresReplace = !req.StateValue.IsNull()
+			}, "Changing it makes a new one.", "Changing it makes a new one."))
+		case f.replace:
 			pm = append(pm, boolplanmodifier.RequiresReplace())
 		}
 		var v []validator.Bool
@@ -482,6 +488,16 @@ func (r *seedResource) ValidateConfig(ctx context.Context, req resource.Validate
 	resp *resource.ValidateConfigResponse) {
 	if r.check != nil {
 		r.check(ctx, req.Config, &resp.Diagnostics)
+	}
+	if fl := r.files; fl != nil {
+		var files types.Map
+		resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root(fl.attr), &files)...)
+		for p, v := range files.Elements() {
+			if s, ok := v.(types.String); ok && known(s) && strings.Contains(s.ValueString(), "\r\n") {
+				resp.Diagnostics.AddAttributeError(path.Root(fl.attr).AtMapKey(p), "CRLF line ends",
+					"The site keeps "+p+" with LF line ends: give it so (replace(…, \"\\r\\n\", \"\\n\")).")
+			}
+		}
 	}
 	if fl := r.files; fl != nil && fl.onlySource != "" {
 		var src types.String
@@ -795,6 +811,12 @@ func (r *seedResource) read(ctx context.Context, name string, st stateLike, p pr
 		diags.AddError("Cannot read "+r.title, err.Error())
 		return true
 	}
+	if truthy(got["partial"]) {
+		diags.AddError("Cannot read "+r.title+" whole", "The site answers only a part of it: what the automation is "+
+			"made of (its variables, Jenkinsfile, parameters, files) needs the privilege cm.run at / for the "+
+			"provider's application (Tulpar 1.35, as the console's pages).")
+		return true
+	}
 	if r.flatten != nil {
 		r.flatten(got)
 	}
@@ -906,6 +928,21 @@ func (r *seedResource) filesOf(ctx context.Context, g getter, diags *diag.Diagno
 	var m types.Map
 	diags.Append(g.GetAttribute(ctx, path.Root(r.files.attr), &m)...)
 	return m
+}
+
+// runAfterWrite runs the step after a write (a Puppet environment's deployment); one that failed leaves the
+// provider's own fields that ask for it (deploy) unrecorded, so the next plan asks for the step again.
+func (r *seedResource) runAfterWrite(ctx context.Context, name string, plan getter, st setter, diags *diag.Diagnostics) {
+	var did diag.Diagnostics
+	r.afterWrite(ctx, r, name, plan, &did)
+	if did.HasError() {
+		for _, f := range r.fields {
+			if f.local {
+				diags.Append(st.SetAttribute(ctx, path.Root(f.name), attrValue(ctx, f, nil, diags))...)
+			}
+		}
+	}
+	diags.Append(did...)
 }
 
 // warnNotes: the notes of an answer as warnings, when the resource says so.
@@ -1030,7 +1067,7 @@ func (r *seedResource) Create(ctx context.Context, req resource.CreateRequest, r
 		}
 	}
 	if r.afterWrite != nil && !resp.Diagnostics.HasError() {
-		r.afterWrite(ctx, r, name, req.Plan, &resp.Diagnostics)
+		r.runAfterWrite(ctx, name, req.Plan, &resp.State, &resp.Diagnostics)
 	}
 	r.read(ctx, name, &resp.State, resp.Private, &resp.Diagnostics)
 }
@@ -1108,7 +1145,7 @@ func (r *seedResource) Update(ctx context.Context, req resource.UpdateRequest, r
 		resp.Diagnostics.Append(wrote...)
 	}
 	if r.afterWrite != nil && !resp.Diagnostics.HasError() {
-		r.afterWrite(ctx, r, name, req.Plan, &resp.Diagnostics)
+		r.runAfterWrite(ctx, name, req.Plan, &resp.State, &resp.Diagnostics)
 	}
 	r.read(ctx, name, &resp.State, resp.Private, &resp.Diagnostics) // the object's fields as the API has them now
 }
