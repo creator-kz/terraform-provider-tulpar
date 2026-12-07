@@ -1,5 +1,39 @@
 # Changelog
 
+## 0.7.0 (unreleased)
+
+For Tulpar VE 1.37.0 or later: the console's settings, on-call duty, GSM, the licence, updates and the AI assistant.
+
+* `tulpar_settings` — a section of the console's settings (`notify`, `telegram`, `monitor`, `thresholds`, `ai`…):
+  the keys `values` names (a dynamic object) are kept as written; the keys it does not name stay as the console has
+  them; a key taken out goes back to the site's default; a managed key changed in the console is planned back. The
+  write-only keys only through `secrets_wo` (a map; an empty value removes the secret) with `secrets_wo_version`;
+  the site answers `secrets_set`. Imported by the section's name — its values that differ from the defaults;
+  destroying it leaves the settings as they are.
+* `tulpar_oncall` — on-call duty: the people (EVI's own accounts as `<login>@evi`; a phone as the site keeps it),
+  the rotations, the overrides, the escalation and the PBX, saved whole with the page's checks. What the
+  configuration leaves out stays as the site has it — the overrides set in the console (a vacation) survive an apply
+  that does not name them; a person's or a rotation's field left out is the site's default. The PBX's password
+  written only (`sip_password_wo`). A day's shift with a weekday, or EVI's accounts in another spelling, are refused
+  before the plan.
+* `tulpar_gsm` — GSM: a modem, an SMPP gateway or a provider's HTTP API (`sms_provider`: the name `provider` is
+  Terraform's), the numbers of the notifications, the commands by SMS; the SIM's PIN, the gateway's password and the
+  provider's key written only, each with its version; a secret never follows its address to another host unless
+  written again (the site refuses, naming it).
+* `tulpar_licence_key` — a licence key loaded from its text (`text_wo`), read back by what it says (customer, type,
+  sockets, term, state); a new `text_wo_version` loads a new key in its place (not after an import); destroying it
+  removes the key.
+* `tulpar_update_source` — the source of updates: the address, the channel, the proxy with its password written only
+  (`proxy_password_wo`; a password in the proxy's address is refused before the plan).
+* `tulpar_ai_llm_key` — the key of the assistant's language model, written only; a key removed in the console is
+  written again by the next apply; destroying it removes the key.
+* The data sources `tulpar_oncall_duty` (who is on duty now and in the next two weeks, the escalations open — never a
+  phone) and `tulpar_updates` (the nodes' releases, the mirror's, the update that runs). Downloading a release and
+  updating the site are actions of the API (`POST /updates/check`, `POST /updates/plan`, `POST /updates/apply`).
+* A missing capability names the Tulpar that brings it (`settings`, `notify`, `oncall`, `gsm`, `licence.keys`,
+  `updates`, `ai` — 1.37.0) and the licence's function (`oncall`, `gsm`, `updates`, `ai`).
+* The compatibility guide has the row of 0.7.x.
+
 ## 0.6.0 (2026-12-07)
 
 For Tulpar VE 1.36.0 or later: server provisioning, the network fabric and the controllers.

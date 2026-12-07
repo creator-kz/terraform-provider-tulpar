@@ -5,17 +5,18 @@ containers, SDN, the firewall, HA, availability groups, DRS, node networks, imag
 the fabric IPAM, roles, bindings, API applications, event subscriptions, from 0.2.0 the site's own backup, from
 0.3.0 VDI, from 0.4.0 the DevOps kit's Kubernetes cluster and ingress, data services, SAN and node tuning and from
 0.5.0 configuration management: Ansible's definitions, Jenkins' pipelines and credentials, Puppet's classification,
-environments and autosigning, and from 0.6.0 server provisioning — the servers' BMCs and the servers approved into
-the seed as nodes — with the network fabric and the controllers to read. It works with OpenTofu ≥ 1.6 and Terraform ≥
-1.5 (plugin protocol 6) and talks only to Tulpar's integration API (`/api/v1`, port 8444 of the console's address) as
-an application of Tulpar.
+environments and autosigning, from 0.6.0 server provisioning — the servers' BMCs and the servers approved into the
+seed as nodes — with the network fabric and the controllers to read, and from 0.7.0 the rest of the site's settings:
+the sections of the console's settings, on-call duty, GSM, the licence keys, the source of updates and the AI
+assistant's key. It works with OpenTofu ≥ 1.6 and Terraform ≥ 1.5 (plugin protocol 6) and talks only to Tulpar's
+integration API (`/api/v1`, port 8444 of the console's address) as an application of Tulpar.
 
 ```hcl
 terraform {
   required_providers {
     tulpar = {
       source  = "creator-kz/tulpar"
-      version = "~> 0.6"
+      version = "~> 0.7"
     }
   }
 }
@@ -46,6 +47,7 @@ environments, import of an existing site, pipelines, secrets) ships with Tulpar 
 | 0.4.x | 1.34.0 or later | the same; `k8s`, `services`, `san`, `tuning` (the site licence's functions) for the Kubernetes, data services, SAN and tuning resources and data sources |
 | 0.5.x | 1.35.0 or later | the same; `cm` (the site licence's function) for the Ansible, Jenkins and Puppet resources and data sources |
 | 0.6.x | 1.36.0 or later | the same; `provision` and `fabric` (the site licence's functions) for the provisioning resources and data sources and the fabric's data source; `controllers` (the commercial edition) for the controllers' data source |
+| 0.7.x | 1.37.0 or later | the same; `settings`, `licence.keys` for the settings and the licence keys; `oncall`, `gsm`, `updates`, `ai` (the site licence's functions) for on-call duty, GSM, the source of updates and the language model's key |
 
 ## Development
 
