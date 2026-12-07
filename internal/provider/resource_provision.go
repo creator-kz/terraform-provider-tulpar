@@ -113,6 +113,9 @@ type provisionServerModel struct {
 // the states in which a server is not installed: a destroy rejects it
 var provisionNotInstalled = map[string]bool{"discovered": true, "approved": true, "rejected": true}
 
+// the states in which a server is not approved: not the server the configuration approves — gone
+var provisionNotApproved = map[string]bool{"discovered": true, "rejected": true}
+
 func (r *provisionServerResource) Metadata(_ context.Context, req resource.MetadataRequest,
 	resp *resource.MetadataResponse) {
 	resp.TypeName = req.ProviderTypeName + "_provision_server"
@@ -121,6 +124,9 @@ func (r *provisionServerResource) Metadata(_ context.Context, req resource.Metad
 func (r *provisionServerResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
 	replace := []planmodifier.String{stringplanmodifier.RequiresReplace()}
 	keep := []planmodifier.String{stringplanmodifier.UseStateForUnknown()}
+	// left out, the server's own (its state first: an unknown would make it anew)
+	keepOrReplace := []planmodifier.String{stringplanmodifier.UseStateForUnknown(),
+		stringplanmodifier.RequiresReplace()}
 	resp.Schema = schema.Schema{
 		MarkdownDescription: "A server approved into the seed as a node of the site: found by its serial number or " +
 			"its MAC among the servers that announced themselves (booted over the network from the provisioning " +
@@ -147,13 +153,15 @@ func (r *provisionServerResource) Schema(_ context.Context, _ resource.SchemaReq
 			"ip": schema.StringAttribute{Required: true, PlanModifiers: replace,
 				Validators:          []validator.String{ipv4Validator{}},
 				MarkdownDescription: "The node's address in the management network (IPv4)."},
-			"cluster": schema.StringAttribute{Optional: true, PlanModifiers: replace,
+			"cluster": schema.StringAttribute{Optional: true, Computed: true, PlanModifiers: keepOrReplace,
 				Validators: []validator.String{stringvalidator.RegexMatches(vdiClusterRE,
 					"must be a cluster's name")},
-				MarkdownDescription: "The cluster it joins (the site's only cluster — leave it out)."},
-			"site": schema.StringAttribute{Optional: true, PlanModifiers: replace,
-				Validators:          []validator.String{stringvalidator.LengthBetween(1, 64)},
-				MarkdownDescription: "The site (data centre) of the node, when the site has several."},
+				MarkdownDescription: "The cluster it joins (the site's only cluster — leave it out). Left out, the " +
+					"cluster a server approved already is in is read, and nothing is made anew."},
+			"site": schema.StringAttribute{Optional: true, Computed: true, PlanModifiers: keepOrReplace,
+				Validators: []validator.String{stringvalidator.LengthBetween(1, 64)},
+				MarkdownDescription: "The site (data centre) of the node, when the site has several. Left out, the " +
+					"site a server approved already is in is read."},
 			"server_id": schema.StringAttribute{Computed: true, PlanModifiers: keep,
 				MarkdownDescription: "The server's id among the discovered ones."},
 			"state": schema.StringAttribute{Computed: true, PlanModifiers: keep,
@@ -308,8 +316,9 @@ func deref(p *string) string {
 }
 
 // read fills the model from the API: the server of `server_id` (found by the serial number or the MAC when an import
-// left it unknown); true — the site no longer has it. The serial number and the MAC stay as the configuration names
-// them.
+// left it unknown); true — the site no longer has it approved (a person rejected it in the console, even with the
+// node a person planned still in the seed: the next plan approves it again). The serial number and the MAC stay as
+// the configuration names them.
 func (r *provisionServerResource) read(ctx context.Context, m *provisionServerModel, diags *diag.Diagnostics) bool {
 	id := m.ServerID.ValueString()
 	if !known(m.ServerID) || id == "" {
@@ -331,6 +340,9 @@ func (r *provisionServerResource) read(ctx context.Context, m *provisionServerMo
 	if err := resp.JSON(&got); err != nil {
 		diags.AddError("Cannot read the server", err.Error())
 		return false
+	}
+	if provisionNotApproved[got.State] {
+		return true
 	}
 	m.ID, m.ServerID, m.State = types.StringValue(got.ID), types.StringValue(got.ID), types.StringValue(got.State)
 	m.Node, m.IP = types.StringPointerValue(got.Node), types.StringPointerValue(got.IP)

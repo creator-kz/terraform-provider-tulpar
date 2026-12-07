@@ -235,6 +235,47 @@ resource "tulpar_provision_server" "ready" {
 	})
 }
 
+// provisionReadyCfg: the installed server of the fake site with its cluster left out (a site's only cluster is).
+const provisionReadyCfg = `
+resource "tulpar_provision_server" "ready" {
+  serial = "IAC-SRV-READY"
+  node   = "evi04"
+  ip     = "10.10.0.14"
+}`
+
+// TestAccProvisionServerTakenWithoutCluster: a server approved and installed already, made with its cluster left
+// out, is taken as it is — the cluster it is in is read, and the next plan is empty.
+func TestAccProvisionServerTakenWithoutCluster(t *testing.T) {
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{Config: provisionReadyCfg, Check: resource.ComposeAggregateTestCheckFunc(
+				resource.TestCheckResourceAttr("tulpar_provision_server.ready", "state", "ready"),
+				resource.TestCheckResourceAttr("tulpar_provision_server.ready", "cluster", "c1"))},
+		},
+	})
+}
+
+// TestAccProvisionServerImportedWithoutCluster: imported by its serial number with its cluster left out, the server
+// plans nothing — its cluster is not made anew.
+func TestAccProvisionServerImportedWithoutCluster(t *testing.T) {
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{Config: `
+import {
+  to = tulpar_provision_server.ready
+  id = "serial/IAC-SRV-READY"
+}
+` + provisionReadyCfg, ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
+				plancheck.ExpectResourceAction("tulpar_provision_server.ready", plancheck.ResourceActionNoop)}},
+				Check: resource.TestCheckResourceAttr("tulpar_provision_server.ready", "cluster", "c1")},
+		},
+	})
+}
+
 // TestAccProvisionDataSources: the servers with where they are, the fabric of c1 from its nodes' reports, the
 // controllers with the replica of each standby.
 func TestAccProvisionDataSources(t *testing.T) {

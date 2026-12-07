@@ -12,7 +12,9 @@ For Tulpar VE 1.36.0 or later: server provisioning, the network fabric and the c
   that announced themselves (one never seen is refused, saying how to bring it: PXE or its BMC), approved with the
   console's checks; nothing changes in place. Destroyed — rejected while it is not installed, its approval undone
   (the node it wrote leaves the seed); an installed server stays the node it is, with a warning. Imported as
-  `serial/<serial number>` or `mac/<MAC>`; `state` says where it is.
+  `serial/<serial number>` or `mac/<MAC>`; `state` says where it is. A server approved already as written (by the
+  seed's `match` or in the console) is taken as it is, its `cluster` and `site` read when left out; one a person
+  rejected in the console is approved again by the next plan.
 * The data sources `tulpar_provision_servers` (the servers with where they are; `state`), `tulpar_fabric` (a
   cluster's EVPN-VXLAN fabric from its nodes' reports: nodes, tunnels, BGP sessions, VNets, problems — never a key)
   and `tulpar_controllers` (the active node, the epoch, each standby's replica). Applying the fabric again and handing

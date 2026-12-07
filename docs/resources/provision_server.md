@@ -42,10 +42,10 @@ resource "tulpar_provision_server" "evi08" {
 
 ### Optional
 
-- `cluster` (String) The cluster it joins (the site's only cluster — leave it out).
+- `cluster` (String) The cluster it joins (the site's only cluster — leave it out). Left out, the cluster a server approved already is in is read, and nothing is made anew.
 - `mac` (String) One of the server's MAC addresses, in lower case (or `serial`).
 - `serial` (String) The server's serial number, as it reports it (or `mac`).
-- `site` (String) The site (data centre) of the node, when the site has several.
+- `site` (String) The site (data centre) of the node, when the site has several. Left out, the site a server approved already is in is read.
 
 ### Read-Only
 
