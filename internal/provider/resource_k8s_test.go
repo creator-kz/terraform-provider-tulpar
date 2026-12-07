@@ -79,7 +79,7 @@ func TestAccK8sCluster(t *testing.T) {
 				resource.TestCheckResourceAttr("tulpar_k8s_cluster.k", "id", "cluster"),
 				resource.TestCheckResourceAttr("tulpar_k8s_cluster.k", "state", "enabled"),
 				resource.TestCheckResourceAttr("tulpar_k8s_cluster.k", "cilium_tunnel", "geneve"),
-				resource.TestCheckResourceAttr("tulpar_k8s_cluster.k", "gitlab", "false"),
+				resource.TestCheckResourceAttr("tulpar_k8s_cluster.k", "gitlab", "true"), // the site's default
 				resource.TestCheckResourceAttrSet("tulpar_k8s_cluster.k", "worker_size.memory_mb"),
 				resource.TestCheckResourceAttrSet("tulpar_k8s_cluster.k", "vms.0.name"),
 				testAccK8s(t, "enabled", 2),

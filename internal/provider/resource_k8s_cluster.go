@@ -123,8 +123,10 @@ func (r *k8sClusterResource) Schema(_ context.Context, _ resource.SchemaRequest,
 				MarkdownDescription: "Cilium's tunnel between the hypervisors: `geneve` or `vxlan`.",
 				Validators:          []validator.String{stringvalidator.OneOf("geneve", "vxlan")},
 				PlanModifiers:       []planmodifier.String{stringplanmodifier.UseStateForUnknown()}},
-			"gitlab": optBool("Deploy GitLab in the cluster (its other settings — the seed's)."),
-			"harbor": optBool("Deploy Harbor in the cluster (its other settings — the seed's)."),
+			"gitlab": optBool("Deploy GitLab in the cluster (the site's default: `true`; its other settings — the " +
+				"seed's)."),
+			"harbor": optBool("Deploy Harbor in the cluster (the site's default: `true`; its other settings — the " +
+				"seed's)."),
 			"destroy_mode": schema.StringAttribute{Optional: true,
 				MarkdownDescription: "What destroying the resource does: `disable` (not given) takes Kubernetes " +
 					"down and keeps its VMs, `purge` deletes the VMs and their data too.",

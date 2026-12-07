@@ -37,8 +37,8 @@ resource "tulpar_k8s_cluster" "devops" {
 - `control_planes` (Number) Control planes: 1, 3, 5 or 7 (an odd number — etcd's quorum), each on a hypervisor of its own; never fewer than the cluster has (etcd does not shrink).
 - `cp_size` (Attributes) A control plane's VM. (see [below for nested schema](#nestedatt--cp_size))
 - `destroy_mode` (String) What destroying the resource does: `disable` (not given) takes Kubernetes down and keeps its VMs, `purge` deletes the VMs and their data too.
-- `gitlab` (Boolean) Deploy GitLab in the cluster (its other settings — the seed's).
-- `harbor` (Boolean) Deploy Harbor in the cluster (its other settings — the seed's).
+- `gitlab` (Boolean) Deploy GitLab in the cluster (the site's default: `true`; its other settings — the seed's).
+- `harbor` (Boolean) Deploy Harbor in the cluster (the site's default: `true`; its other settings — the seed's).
 - `worker_size` (Attributes) A worker's VM. (see [below for nested schema](#nestedatt--worker_size))
 - `workers` (Number) Workers, 1–32, each on a hypervisor of its own.
 
