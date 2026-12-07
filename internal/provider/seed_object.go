@@ -24,6 +24,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/boolplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64default"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64planmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/listdefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/listplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/objectplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
@@ -86,6 +87,10 @@ type bkField struct {
 	createOnly bool
 	// nonEmpty: a string given is not empty (a field of a set's object: the site's "" reads as not given)
 	nonEmpty bool
+	// notRead: sent, never read back — kept as planned (a Jenkins credential's user: Jenkins does not tell it)
+	notRead bool
+	// local: the provider's own, neither sent nor read (a Puppet environment's deploy)
+	local bool
 }
 
 // bkFiles is a map of the object's files (path → content) the resource writes through `PUT {path}/file` and
@@ -102,9 +107,12 @@ type bkSecret struct {
 
 // bkInline is a write-only field sent in the object's own `PUT` (a basic-auth middleware's users, Tulpar 1.34): the
 // attribute `attr` of the configuration as the field `field`, when the object is made and when `version` changes; a
-// `PUT` without it keeps what the site has. The site answers only whether it is set (`set`).
+// `PUT` without it keeps what the site has. The site answers only whether it is set (`set`). replaces: a new
+// version makes the object anew (1.35: a Jenkins credential — Jenkins keeps no secret a `PUT` could leave out);
+// required: the configuration always gives it.
 type bkInline struct {
 	attr, version, field, set, onlyType, desc string
+	replaces, required                        bool
 }
 
 type seedResource struct {
@@ -133,6 +141,12 @@ type seedResource struct {
 	// instance: `{prefix}{instance}/{kind}/{name}`, imported as `instance/name`); "" — none
 	scope, scopeDesc string
 	scopeRE          *regexp.Regexp
+	// notes: the answer's notes are warnings (1.35: a Puppet classification the server did not take — kept in the
+	// console, said)
+	notes bool
+	// afterWrite runs when the object was made or changed (its files written), before it is read: a Puppet
+	// environment's deployment
+	afterWrite func(ctx context.Context, r *seedResource, name string, plan getter, diags *diag.Diagnostics)
 }
 
 var (
@@ -351,6 +365,15 @@ func (f bkField) withDefault(desc string) schema.Attribute {
 		return schema.SetNestedAttribute{Optional: true, Computed: true,
 			Default: setdefault.StaticValue(types.SetValueMust(et, []attr.Value{})), MarkdownDescription: desc,
 			NestedObject: schema.NestedAttributeObject{Attributes: sub}}
+	case "objects":
+		sub := map[string]schema.Attribute{}
+		for _, s := range f.sub {
+			sub[s.name] = s.attribute()
+		}
+		et := f.attrType().(types.ListType).ElemType
+		return schema.ListNestedAttribute{Optional: true, Computed: true,
+			Default: listdefault.StaticValue(types.ListValueMust(et, []attr.Value{})), MarkdownDescription: desc,
+			NestedObject: schema.NestedAttributeObject{Attributes: sub}}
 	}
 	var pm []planmodifier.String
 	if f.replace {
@@ -431,6 +454,11 @@ func (r *seedResource) Schema(_ context.Context, _ resource.SchemaRequest, resp 
 			Validators: []validator.String{stringvalidator.LengthBetween(1, 20000)}}
 		attrs[s.version] = schema.Int64Attribute{Optional: true,
 			MarkdownDescription: "Change it (1, 2, …) to send `" + s.attr + "` again."}
+		if s.replaces {
+			attrs[s.version] = schema.Int64Attribute{Optional: true, PlanModifiers: []planmodifier.Int64{
+				int64planmodifier.RequiresReplace()},
+				MarkdownDescription: "Change it (1, 2, …) to make it anew with `" + s.attr + "`."}
+		}
 		attrs[s.set] = schema.BoolAttribute{Computed: true,
 			MarkdownDescription: "Whether the site keeps them (they are never read back)."}
 	}
@@ -472,6 +500,15 @@ func (r *seedResource) ValidateConfig(ctx context.Context, req resource.Validate
 	if s := r.inline; s != nil && s.onlyType != "" {
 		r.onlyOfType(ctx, req.Config, s.attr, s.onlyType, &resp.Diagnostics)
 	}
+	if s := r.inline; s != nil && s.required {
+		var v types.String
+		resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root(s.attr), &v)...)
+		if v.IsNull() {
+			resp.Diagnostics.AddAttributeError(path.Root(s.attr), "Missing "+s.attr,
+				fmt.Sprintf("%s is made with its secret: give %s (Terraform 1.11+ or OpenTofu 1.11+).",
+					strings.ToUpper(r.title[:1])+r.title[1:], s.attr))
+		}
+	}
 }
 
 // onlyOfType: a write-only attribute only on an object of the type that has it.
@@ -499,7 +536,7 @@ type setter interface {
 func (r *seedResource) body(ctx context.Context, g getter, diags *diag.Diagnostics) map[string]any {
 	out := map[string]any{}
 	for _, f := range r.fields {
-		if f.readOnly || f.createOnly {
+		if f.readOnly || f.createOnly || f.local {
 			continue
 		}
 		if v := fieldValue(ctx, g, path.Root(f.name), f, diags); v != nil {
@@ -770,7 +807,7 @@ func (r *seedResource) read(ctx context.Context, name string, st stateLike, p pr
 	diags.Append(st.SetAttribute(ctx, path.Root("id"), id)...)
 	diags.Append(st.SetAttribute(ctx, path.Root(r.keyName()), asString(got[r.keyName()]))...)
 	for _, f := range r.fields {
-		if f.createOnly {
+		if f.createOnly || f.notRead || f.local {
 			continue // not read back: as planned
 		}
 		if items, _ := got[f.name].([]any); f.emptyMeansAll && len(items) == 0 {
@@ -871,6 +908,21 @@ func (r *seedResource) filesOf(ctx context.Context, g getter, diags *diag.Diagno
 	return m
 }
 
+// warnNotes: the notes of an answer as warnings, when the resource says so.
+func (r *seedResource) warnNotes(answer *client.Response, diags *diag.Diagnostics) {
+	if !r.notes || answer == nil {
+		return
+	}
+	var said struct {
+		Notes []string `json:"notes"`
+	}
+	if answer.JSON(&said) == nil {
+		for _, n := range said.Notes {
+			diags.AddWarning("The site's note", n)
+		}
+	}
+}
+
 // send makes a change: an object whose changes run a platform job (waits) waits for the job.
 func (r *seedResource) send(ctx context.Context, req client.Request) error {
 	_, err := r.sendResp(ctx, req)
@@ -942,7 +994,9 @@ func (r *seedResource) Create(ctx context.Context, req resource.CreateRequest, r
 	}
 	// the state stays null until the object is made: a refused create records nothing — a recorded one would be
 	// tainted, and the next apply would delete the site's object of that name (made outside this configuration)
-	if err := r.send(ctx, client.Request{Method: "PUT", Path: r.path(name), Body: body}); err != nil {
+	answer, err := r.sendResp(ctx, client.Request{Method: "PUT", Path: r.path(name), Body: body})
+	r.warnNotes(answer, &resp.Diagnostics)
+	if err != nil {
 		if client.CodeOf(err) == "exists" {
 			if _, got := r.c.Do(ctx, client.Request{Path: r.path(name)}); client.IsNotFound(got) {
 				names := r.names
@@ -974,6 +1028,9 @@ func (r *seedResource) Create(ctx context.Context, req resource.CreateRequest, r
 			resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root(r.files.attr),
 				types.MapNull(types.StringType))...)
 		}
+	}
+	if r.afterWrite != nil && !resp.Diagnostics.HasError() {
+		r.afterWrite(ctx, r, name, req.Plan, &resp.Diagnostics)
 	}
 	r.read(ctx, name, &resp.State, resp.Private, &resp.Diagnostics)
 }
@@ -1016,8 +1073,9 @@ func (r *seedResource) Update(ctx context.Context, req resource.UpdateRequest, r
 		if r.prepare != nil {
 			r.prepare(name, body)
 		}
-		err := r.send(ctx, client.Request{Method: "PUT", Path: r.path(name), Body: body,
+		answer, err := r.sendResp(ctx, client.Request{Method: "PUT", Path: r.path(name), Body: body,
 			IfMatch: etagOf(ctx, req.Private)})
+		r.warnNotes(answer, &resp.Diagnostics)
 		if err != nil {
 			// the state stays the prior one (the framework's): nothing of this change — a new secret's version
 			// neither — is recorded, so the next apply makes it again
@@ -1048,6 +1106,9 @@ func (r *seedResource) Update(ctx context.Context, req resource.UpdateRequest, r
 			resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root(r.files.attr), was)...)
 		}
 		resp.Diagnostics.Append(wrote...)
+	}
+	if r.afterWrite != nil && !resp.Diagnostics.HasError() {
+		r.afterWrite(ctx, r, name, req.Plan, &resp.Diagnostics)
 	}
 	r.read(ctx, name, &resp.State, resp.Private, &resp.Diagnostics) // the object's fields as the API has them now
 }
@@ -1083,6 +1144,7 @@ func (r *seedResource) Delete(ctx context.Context, req resource.DeleteRequest, r
 		fail(&resp.Diagnostics, "Cannot delete "+r.title, err)
 		return
 	}
+	r.warnNotes(answer, &resp.Diagnostics)
 	if err == nil && r.deleteSays != "" && answer != nil {
 		var said struct {
 			Message string `json:"message"`

@@ -90,6 +90,11 @@ func TestAccAnsibleInventory(t *testing.T) {
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		CheckDestroy:             testAccGone(t, "/cm/ansible/inventories/acc-shop"),
 		Steps: []resource.TestStep{
+			{Config: `
+resource "tulpar_ansible_inventory" "long" {
+  name        = "acc-long"
+  description = "` + strings.Repeat("d", 301) + `"
+}`, PlanOnly: true, ExpectError: regexpMust(`must be up to 300 characters`)},
 			{Config: inventoryCfg(two), Check: resource.ComposeAggregateTestCheckFunc(
 				resource.TestCheckResourceAttr("tulpar_ansible_inventory.acc", "id", "acc-shop"),
 				resource.TestCheckResourceAttr("tulpar_ansible_inventory.acc", "hosts.#", "2"),

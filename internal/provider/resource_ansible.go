@@ -56,7 +56,8 @@ func init() {
 					"own (`platform`: the hypervisors and the controllers) and its VMs (`cluster_vms`, filtered by "+
 					"tags and clusters) put in at each run. It is not deleted while a template names it.",
 				[]bkField{
-					{name: "description", kind: "string", dflt: "", desc: "What it is for."},
+					{name: "description", kind: "string", dflt: "", re: upTo300, reSays: "must be up to 300 characters",
+						desc: "What it is for."},
 					{name: "vars", kind: "string", dflt: "", desc: "Variables of all its hosts, YAML (`ntp: 10.0.0.1`)."},
 					{name: "platform", kind: "bool", dflt: false,
 						desc: "The site's hypervisors and controllers are in it (groups of the platform)."},
@@ -96,7 +97,8 @@ func init() {
 						enum: []string{"ssh", "become", "vault", "git"}, desc: "`ssh`, `become`, `vault` or `git`."},
 					{name: "user", kind: "string", dflt: "",
 						desc: "`ssh`: the user on the hosts (required); `git`: the user of the Git server."},
-					{name: "description", kind: "string", dflt: "", desc: "What it is for."},
+					{name: "description", kind: "string", dflt: "", re: upTo300, reSays: "must be up to 300 characters",
+						desc: "What it is for."},
 					{name: "generate_key", kind: "bool", createOnly: true, replace: true,
 						desc: "`ssh`: the console makes the key pair when the credential is made; its public key is " +
 							"`public_key` (put it on the hosts). Changing it makes a new credential."},
@@ -126,7 +128,8 @@ func init() {
 						reSays: "must be https://…, ssh://… or user@host:path", desc: "`git`: the repository."},
 					{name: "branch", kind: "string", computed: true, desc: "`git`: the branch or tag (`main`)."},
 					{name: "credential", kind: "string", dflt: "", desc: "`git`: an Ansible credential of the kind `git`."},
-					{name: "description", kind: "string", dflt: "", desc: "What it is for."},
+					{name: "description", kind: "string", dflt: "", re: upTo300, reSays: "must be up to 300 characters",
+						desc: "What it is for."},
 				})
 			r.files = &bkFiles{attr: "files", onlySource: "local",
 				desc: "`local`: files of the project, path → content (`roles/web/tasks/main.yml`); YAML is checked."}
@@ -161,7 +164,8 @@ func init() {
 						desc: "Ansible credentials, one of each kind (not `git`)."},
 					{name: "runner", kind: "string", dflt: "",
 						desc: "A runner of the service «Ansible» (none — the first healthy one)."},
-					{name: "description", kind: "string", dflt: "", desc: "What it is for."},
+					{name: "description", kind: "string", dflt: "", re: upTo300, reSays: "must be up to 300 characters",
+						desc: "What it is for."},
 					{name: "ask_limit", kind: "bool", dflt: false, desc: "A run may give its own `limit`."},
 					{name: "ask_vars", kind: "bool", dflt: false, desc: "A run may give its own `extra_vars`."},
 				})
