@@ -2,11 +2,25 @@
 
 ## 0.4.0 (unreleased)
 
-For Tulpar VE 1.34.0 or later.
+For Tulpar VE 1.34.0 or later: Kubernetes, data services, SAN and node tuning.
 
 * A change refused while another job of the site's platform runs (409 `busy`, with `Retry-After`) is waited out
   for up to 60 minutes without using up `retries`: one apply that changes an ingress route and a pool, or two
   pipelines at once, both get through.
+* `tulpar_k8s_cluster` — the DevOps kit's Kubernetes cluster, one per site: control planes, workers, their VMs'
+  sizes, Cilium's tunnel, GitLab and Harbor; applied by the component's job (up to 120 minutes), its VMs read back.
+  A cluster deployed already is imported (`cluster`), not made again; destroying it takes Kubernetes down
+  (`destroy_mode = "purge"` — its VMs and their data too).
+* `tulpar_k8s_ingress` — Traefik's replicas (`auto` or a number; destroying it gives `auto` back);
+  `tulpar_k8s_ingress_route` and `tulpar_k8s_ingress_middleware` — the ingress's routes and middlewares, each changed
+  whole under `If-Match` and applied by the ingress's job; a basic-auth middleware's users are write-only
+  (`users_wo`, `users_wo_version`; `users_set` says whether the site keeps them).
+* `tulpar_node_tuning` — the profile and the rules enabled or disabled explicitly, one setting per site; destroying it
+  leaves them as they are.
+* What the site would rewrite is refused at plan in the form it keeps: a host in lower case, a network as its address
+  (`10.1.0.0/16`, not `10.1.2.3/16`), `frame_deny` only `true`.
+* A missing capability names the Tulpar that brings it (`k8s`, `services`, `san`, `tuning` — 1.34.0) and the
+  licence's function.
 
 ## 0.3.0 (2026-12-03)
 

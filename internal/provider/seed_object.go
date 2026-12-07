@@ -65,11 +65,20 @@ type bkField struct {
 	unique     bool  // a list's items differ (the site would drop a repeated one)
 	minItems   int64 // a list's fewest items (the site drops an empty list)
 	falseOnly  bool  // a flag the site keeps only when false
+	trueOnly   bool  // a flag the site keeps only when true (1.34: a middleware's frame_deny)
+	cidr       bool  // a list of networks, each as the site writes it (its address: 10.0.0.0/8)
 }
 
 // bkSecret is a write-only secret of the objects of one type, written by `PUT /backup/{kind}/{name}/secret`.
 type bkSecret struct {
 	attr, version, onlyType, desc string
+}
+
+// bkInline is a write-only field sent in the object's own `PUT` (a basic-auth middleware's users, Tulpar 1.34): the
+// attribute `attr` of the configuration as the field `field`, when the object is made and when `version` changes; a
+// `PUT` without it keeps what the site has. The site answers only whether it is set (`set`).
+type bkInline struct {
+	attr, version, field, set, onlyType, desc string
 }
 
 type seedResource struct {
@@ -84,7 +93,10 @@ type seedResource struct {
 	noExisting                  bool   // a `PUT` takes no `existing` (an entitlement)
 	fields                      []bkField
 	secret                      *bkSecret
-	check                       func(ctx context.Context, cfg getter, diags *diag.Diagnostics) // more of ValidateConfig
+	inline                      *bkInline
+	// waits: a change answers 202 with the platform job that applies it, which is waited for (1.34: the ingress)
+	waits bool
+	check func(ctx context.Context, cfg getter, diags *diag.Diagnostics) // more of ValidateConfig
 }
 
 var (
@@ -135,12 +147,18 @@ func (f bkField) attribute() schema.Attribute {
 		if f.falseOnly {
 			v = append(v, falseOnly{})
 		}
+		if f.trueOnly {
+			v = append(v, onlyTrue{})
+		}
 		return schema.BoolAttribute{Optional: opt, Required: req, Computed: comp, MarkdownDescription: desc,
 			Validators: v, PlanModifiers: pm}
 	case "list", "ints":
 		var v []validator.List
 		if f.re != nil {
 			v = append(v, listItems(f.re, f.reSays))
+		}
+		if f.cidr {
+			v = append(v, cidrList{})
 		}
 		if f.kind == "ints" && (f.min != 0 || f.max != 0) {
 			v = append(v, listvalidator.ValueInt64sAre(int64validator.Between(f.min, f.max)))
@@ -252,6 +270,16 @@ func (r *seedResource) Schema(_ context.Context, _ resource.SchemaRequest, resp 
 		attrs["secret_set"] = schema.BoolAttribute{Computed: true,
 			MarkdownDescription: "Whether the site keeps a secret for it (it is never read back)."}
 	}
+	if s := r.inline; s != nil {
+		attrs[s.attr] = schema.StringAttribute{Optional: true, Sensitive: true, WriteOnly: true,
+			MarkdownDescription: s.desc + " Write-only (Terraform 1.11+ or OpenTofu 1.11+): never in the plan or the " +
+				"state; sent when the resource is made and when `" + s.version + "` changes.",
+			Validators: []validator.String{stringvalidator.LengthBetween(1, 20000)}}
+		attrs[s.version] = schema.Int64Attribute{Optional: true,
+			MarkdownDescription: "Change it (1, 2, …) to send `" + s.attr + "` again."}
+		attrs[s.set] = schema.BoolAttribute{Computed: true,
+			MarkdownDescription: "Whether the site keeps them (they are never read back)."}
+	}
 	resp.Schema = schema.Schema{MarkdownDescription: r.desc, Attributes: attrs}
 }
 
@@ -269,18 +297,24 @@ func (r *seedResource) ValidateConfig(ctx context.Context, req resource.Validate
 	if r.check != nil {
 		r.check(ctx, req.Config, &resp.Diagnostics)
 	}
-	s := r.secret
-	if s == nil {
-		return
+	if s := r.secret; s != nil {
+		r.onlyOfType(ctx, req.Config, s.attr, s.onlyType, &resp.Diagnostics)
 	}
+	if s := r.inline; s != nil {
+		r.onlyOfType(ctx, req.Config, s.attr, s.onlyType, &resp.Diagnostics)
+	}
+}
+
+// onlyOfType: a write-only attribute only on an object of the type that has it.
+func (r *seedResource) onlyOfType(ctx context.Context, cfg getter, attr, onlyType string, diags *diag.Diagnostics) {
 	var typ, secret types.String
-	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("type"), &typ)...)
-	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root(s.attr), &secret)...)
-	if typ.IsUnknown() || typ.IsNull() || secret.IsNull() || typ.ValueString() == s.onlyType {
+	diags.Append(cfg.GetAttribute(ctx, path.Root("type"), &typ)...)
+	diags.Append(cfg.GetAttribute(ctx, path.Root(attr), &secret)...)
+	if typ.IsUnknown() || typ.IsNull() || secret.IsNull() || typ.ValueString() == onlyType {
 		return
 	}
-	resp.Diagnostics.AddAttributeError(path.Root(s.attr), "No secret for this type",
-		fmt.Sprintf("Only %s of the type «%s» has %s: remove it.", r.title, s.onlyType, s.attr))
+	diags.AddAttributeError(path.Root(attr), "No secret for this type",
+		fmt.Sprintf("Only %s of the type «%s» has %s: remove it.", r.title, onlyType, attr))
 }
 
 // getter is a plan, a state or a configuration.
@@ -479,8 +513,30 @@ func (r *seedResource) read(ctx context.Context, name string, st setter, p priva
 	if r.secret != nil {
 		diags.Append(st.SetAttribute(ctx, path.Root("secret_set"), truthy(got["secret_set"]))...)
 	}
+	if r.inline != nil {
+		diags.Append(st.SetAttribute(ctx, path.Root(r.inline.set), truthy(got[r.inline.set]))...)
+	}
 	keepETag(ctx, p, resp.ETag, diags)
 	return true
+}
+
+// send makes a change: an object whose changes run a platform job (waits) waits for the job.
+func (r *seedResource) send(ctx context.Context, req client.Request) error {
+	if r.waits {
+		_, _, err := r.c.Change(ctx, req)
+		return err
+	}
+	_, err := r.c.Do(ctx, req)
+	return err
+}
+
+// withInline adds the inline write-only field of the configuration to a body, when it has one.
+func (r *seedResource) withInline(ctx context.Context, cfg getter, body map[string]any, diags *diag.Diagnostics) {
+	var s types.String
+	diags.Append(cfg.GetAttribute(ctx, path.Root(r.inline.attr), &s)...)
+	if !s.IsNull() && !s.IsUnknown() {
+		body[r.inline.field] = s.ValueString()
+	}
 }
 
 func (r *seedResource) name(ctx context.Context, g getter, diags *diag.Diagnostics) string {
@@ -517,9 +573,12 @@ func (r *seedResource) Create(ctx context.Context, req resource.CreateRequest, r
 				r.title, name, name))
 		return
 	}
+	if r.inline != nil {
+		r.withInline(ctx, req.Config, body, &resp.Diagnostics)
+	}
 	// the state stays null until the object is made: a refused create records nothing — a recorded one would be
 	// tainted, and the next apply would delete the site's object of that name (made outside this configuration)
-	if _, err := r.c.Do(ctx, client.Request{Method: "PUT", Path: r.path(name), Body: body}); err != nil {
+	if err := r.send(ctx, client.Request{Method: "PUT", Path: r.path(name), Body: body}); err != nil {
 		if client.CodeOf(err) == "exists" {
 			if _, got := r.c.Do(ctx, client.Request{Path: r.path(name)}); client.IsNotFound(got) {
 				names := r.names
@@ -547,6 +606,17 @@ func (r *seedResource) Create(ctx context.Context, req resource.CreateRequest, r
 	r.read(ctx, name, &resp.State, resp.Private, &resp.Diagnostics)
 }
 
+// inlineChanged: the version of the inline write-only field differs between the state and the plan.
+func (r *seedResource) inlineChanged(ctx context.Context, req resource.UpdateRequest, diags *diag.Diagnostics) bool {
+	if r.inline == nil {
+		return false
+	}
+	var was, now types.Int64
+	diags.Append(req.State.GetAttribute(ctx, path.Root(r.inline.version), &was)...)
+	diags.Append(req.Plan.GetAttribute(ctx, path.Root(r.inline.version), &now)...)
+	return !was.Equal(now)
+}
+
 func (r *seedResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
 	name := r.name(ctx, req.State, &resp.Diagnostics)
 	if resp.Diagnostics.HasError() || !r.ready(ctx, &resp.Diagnostics) {
@@ -563,11 +633,15 @@ func (r *seedResource) Update(ctx context.Context, req resource.UpdateRequest, r
 	if resp.Diagnostics.HasError() || !r.ready(ctx, &resp.Diagnostics) {
 		return
 	}
-	if r.changed(ctx, req, &resp.Diagnostics) {
+	resend := r.inlineChanged(ctx, req, &resp.Diagnostics)
+	if r.changed(ctx, req, &resp.Diagnostics) || resend {
 		if !r.noExisting {
 			body["existing"] = true
 		}
-		_, err := r.c.Do(ctx, client.Request{Method: "PUT", Path: r.path(name), Body: body,
+		if resend {
+			r.withInline(ctx, req.Config, body, &resp.Diagnostics)
+		}
+		err := r.send(ctx, client.Request{Method: "PUT", Path: r.path(name), Body: body,
 			IfMatch: etagOf(ctx, req.Private)})
 		if err != nil {
 			// the state stays the prior one (the framework's): nothing of this change — a new secret's version
@@ -619,7 +693,7 @@ func (r *seedResource) Delete(ctx context.Context, req resource.DeleteRequest, r
 	if r.confirm {
 		query = url.Values{"confirm": {name}} // destroying it is the confirmation
 	}
-	_, err := r.c.Do(ctx, client.Request{Method: "DELETE", Path: r.path(name), Query: query,
+	err := r.send(ctx, client.Request{Method: "DELETE", Path: r.path(name), Query: query,
 		IfMatch: etagOf(ctx, req.Private)})
 	if err != nil && !client.IsNotFound(err) {
 		fail(&resp.Diagnostics, "Cannot delete "+r.title, err)
