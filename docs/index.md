@@ -44,7 +44,8 @@ certificate. The console's certificate is checked against the site's CA (`ca_fil
 ## How changes are made
 
 * Each change carries an `Idempotency-Key`: a request lost on the way is repeated and the API answers it once.
-  Requests refused for load (429, 503) are repeated after the time the API asks for.
+  Requests refused for load (429, 503) are repeated after the time the API asks for. A change refused while another
+  job of the site's platform runs (409 `busy`: the platform runs its jobs one at a time) waits for it the same way.
 * Each change of an object carries the ETag the provider read (`If-Match`). An object changed meanwhile — in the
   console, by another pipeline — refuses the change with «changed since it was read… Run plan again»: the next plan
   shows what changed.
@@ -74,5 +75,5 @@ certificate. The console's certificate is checked against the site's CA (`ca_fil
 - `client_key_file` (String) Its key (PEM). Environment: `TULPAR_CLIENT_KEY`.
 - `endpoint` (String) The API's address, `https://<console>:8444`. Environment: `TULPAR_API`.
 - `request_timeout` (String) The time one request may take, a Go duration (`60s` when not set).
-- `retries` (Number) How many times a request refused for load (429, 503) or lost on the way is repeated (`5` when not set); a change is repeated with its `Idempotency-Key`, never made twice. The application's own pace — its changes a minute, its tasks at once (`api.limits` of the site) — is waited out as the API says for up to 10 minutes a request without using these up.
+- `retries` (Number) How many times a request refused for load (429, 503) or lost on the way is repeated (`5` when not set); a change is repeated with its `Idempotency-Key`, never made twice. The application's own pace — its changes a minute, its tasks at once (`api.limits` of the site) — is waited out as the API says for up to 10 minutes a request without using these up; another job of the site's platform (`busy`, one at a time) — for up to 60 minutes.
 - `secret` (String, Sensitive) The application's secret. Environment: `TULPAR_SECRET`.

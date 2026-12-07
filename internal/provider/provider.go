@@ -72,7 +72,8 @@ func (p *tulparProvider) Schema(_ context.Context, _ provider.SchemaRequest, res
 				MarkdownDescription: "How many times a request refused for load (429, 503) or lost on the way is " +
 					"repeated (`5` when not set); a change is repeated with its `Idempotency-Key`, never made twice. " +
 					"The application's own pace — its changes a minute, its tasks at once (`api.limits` of the site) — " +
-					"is waited out as the API says for up to 10 minutes a request without using these up."},
+					"is waited out as the API says for up to 10 minutes a request without using these up; another job of " +
+					"the site's platform (`busy`, one at a time) — for up to 60 minutes."},
 		},
 	}
 }

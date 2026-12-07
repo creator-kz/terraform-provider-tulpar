@@ -548,3 +548,53 @@ func TestCallsAreLoggedWithoutTheSecret(t *testing.T) {
 		}
 	}
 }
+
+// busySite answers 409 busy (another platform job runs, Tulpar 1.34) the first times, then takes the change.
+func busySite(t *testing.T, times int, calls *int) (*httptest.Server, string) {
+	return site(t, func(w http.ResponseWriter, r *http.Request) {
+		*calls++
+		if times < 0 || *calls <= times {
+			w.Header().Set("Retry-After", "15")
+			w.Header().Set("Content-Type", "application/problem+json")
+			w.WriteHeader(http.StatusConflict)
+			_, _ = w.Write([]byte(`{"type": "urn:tulpar:problem:busy", "title": "busy", "status": 409,` +
+				` "detail": "Сейчас выполняется «Ingress: маршруты Traefik». Дождитесь завершения."}`))
+			return
+		}
+		w.WriteHeader(http.StatusAccepted)
+		_, _ = w.Write([]byte(`{"task": {"id": "j1"}}`))
+	})
+}
+
+// TestBusyIsWaitedOutWithinTheDeadline: another platform job (one at a time on a site) is waited out as the API says,
+// without using up the retries — two pipelines changing the ingress at once both get through.
+func TestBusyIsWaitedOutWithinTheDeadline(t *testing.T) {
+	calls := 0
+	srv, ca := busySite(t, 6, &calls)
+	p := &pauses{}
+	resp, err := newClient(t, srv, ca, p).Do(context.Background(), Request{Method: "PUT", Path: "/k8s/ingress/routes/a",
+		Body: map[string]any{}})
+	if err != nil || resp.Status != http.StatusAccepted {
+		t.Fatalf("%v: 6 busy answers, then the change (retries 3)", err)
+	}
+	if calls != 7 || len(p.got) != 6 || p.got[5] != 15*time.Second {
+		t.Fatalf("%d calls, pauses %v", calls, p.got)
+	}
+}
+
+// TestBusyPastTheDeadlineIsTheAPIsError: past BusyWait the API's words come back (the job that runs is named in them).
+func TestBusyPastTheDeadlineIsTheAPIsError(t *testing.T) {
+	calls := 0
+	srv, ca := busySite(t, -1, &calls)
+	cfg := Config{Endpoint: srv.URL, App: "ci", Secret: "s3cret", CAFile: ca, Retries: 2, BusyWait: 45 * time.Second,
+		Sleep: (&pauses{}).sleep}
+	c, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = c.Do(context.Background(), Request{Method: "PUT", Path: "/k8s/ingress/routes/a", Body: map[string]any{}})
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) || apiErr.Code != "busy" || !strings.Contains(apiErr.Error(), "Traefik") || calls != 6 {
+		t.Fatalf("%d calls, %v: 3 waited out (45 s), then 1 + 2 retries", calls, err)
+	}
+}

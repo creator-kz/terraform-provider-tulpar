@@ -27,7 +27,8 @@ certificate. The console's certificate is checked against the site's CA (`ca_fil
 ## How changes are made
 
 * Each change carries an `Idempotency-Key`: a request lost on the way is repeated and the API answers it once.
-  Requests refused for load (429, 503) are repeated after the time the API asks for.
+  Requests refused for load (429, 503) are repeated after the time the API asks for. A change refused while another
+  job of the site's platform runs (409 `busy`: the platform runs its jobs one at a time) waits for it the same way.
 * Each change of an object carries the ETag the provider read (`If-Match`). An object changed meanwhile — in the
   console, by another pipeline — refuses the change with «changed since it was read… Run plan again»: the next plan
   shows what changed.

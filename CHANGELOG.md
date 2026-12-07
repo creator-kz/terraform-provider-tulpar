@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.0 (unreleased)
+
+For Tulpar VE 1.34.0 or later.
+
+* A change refused while another job of the site's platform runs (409 `busy`, with `Retry-After`) is waited out
+  for up to 60 minutes without using up `retries`: one apply that changes an ingress route and a pool, or two
+  pipelines at once, both get through.
+
 ## 0.3.0 (2026-12-03)
 
 For Tulpar VE 1.33.0 or later: VDI.

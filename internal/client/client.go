@@ -41,6 +41,7 @@ type Config struct {
 	RequestTimeout time.Duration // one request; 0 — 60s
 	Retries        int           // of a request refused for load (429, 503) or lost on the way; negative — none
 	RateWait       time.Duration // the application's rate (429) waited out before it uses up retries; 0 — 10 min
+	BusyWait       time.Duration // another platform job (409 busy, Tulpar 1.34) waited out likewise; 0 — 60 min
 	UserAgent      string
 
 	// for tests: how a pause passes and how a key is made (nil — time and random)
@@ -232,8 +233,12 @@ func (c *Client) Do(ctx context.Context, req Request) (*Response, error) {
 	if rateWait <= 0 {
 		rateWait = 10 * time.Minute
 	}
+	busyWait := c.cfg.BusyWait
+	if busyWait <= 0 {
+		busyWait = 60 * time.Minute
+	}
 	var last error
-	var waited time.Duration // the application's rate waited out so far
+	var waited, waitedBusy time.Duration // the application's rate and the site's other jobs waited out so far
 	for attempt := 0; attempt < attempts; attempt++ {
 		if last != nil {
 			if err := c.sleep(ctx, pauseOf(last, max(attempt-1, 0))); err != nil {
@@ -327,6 +332,9 @@ func (c *Client) Do(ctx context.Context, req Request) (*Response, error) {
 				if apiErr.rate() && waited+pause <= rateWait {
 					waited += pause
 					attempt-- // the application's rate: waited out, the retries are kept
+				} else if apiErr.busy() && waitedBusy+pause <= busyWait {
+					waitedBusy += pause
+					attempt-- // another job of the site: waited out likewise
 				}
 				continue
 			}

@@ -40,7 +40,12 @@ func (e *APIError) retryable() bool {
 		return false // a lockout of the sign-in (a wrong secret) or a limit of streams: waiting does not help
 	}
 	return e.Status == http.StatusTooManyRequests || e.Status == http.StatusServiceUnavailable ||
-		e.Code == "idempotency-in-progress"
+		e.Code == "idempotency-in-progress" || e.busy()
+}
+
+// busy is another platform job of the site (one at a time; Tulpar 1.34): its change is taken after it.
+func (e *APIError) busy() bool {
+	return e.Status == http.StatusConflict && e.Code == "busy"
 }
 
 // rate is the application's own pace (its changes or reads a minute, its tasks at once): waited out as the API says.
