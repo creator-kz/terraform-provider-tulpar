@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.6.0 (unreleased)
+## 0.6.0 (2026-12-07)
 
 For Tulpar VE 1.36.0 or later: server provisioning, the network fabric and the controllers.
 
