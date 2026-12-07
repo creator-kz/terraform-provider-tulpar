@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.7.0 (unreleased)
+## 0.7.0 (2026-12-08)
 
 For Tulpar VE 1.37.0 or later: the console's settings, on-call duty, GSM, the licence, updates and the AI assistant.
 
