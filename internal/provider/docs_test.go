@@ -57,8 +57,8 @@ func dirs(t *testing.T, path string) []string {
 // example — and no example names what the provider does not have.
 func TestEveryResourceHasAnExampleAndImport(t *testing.T) {
 	resources, dataSources := typeNames(t)
-	if len(resources) != 43 || len(dataSources) != 17 {
-		t.Fatalf("%d resources, %d data sources: the examples are written for 43 and 17", len(resources), len(dataSources))
+	if len(resources) != 46 || len(dataSources) != 20 {
+		t.Fatalf("%d resources, %d data sources: the examples are written for 46 and 20", len(resources), len(dataSources))
 	}
 	root := filepath.Join("..", "..", "examples")
 	for _, name := range resources {

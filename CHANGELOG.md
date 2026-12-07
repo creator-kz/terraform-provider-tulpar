@@ -17,6 +17,18 @@ For Tulpar VE 1.34.0 or later: Kubernetes, data services, SAN and node tuning.
   (`users_wo`, `users_wo_version`; `users_set` says whether the site keeps them).
 * `tulpar_node_tuning` — the profile and the rules enabled or disabled explicitly, one setting per site; destroying it
   leaves them as they are.
+* `tulpar_service` — a data service's instance (PostgreSQL, MariaDB, Redis, Valkey, RabbitMQ, Keycloak, OpenBao):
+  planned, pinned and deployed by its job; its addresses, VMIDs, hypervisors, VIPs and connections read back, its
+  credentials never (the console shows them once). An instance is not changed in place: any change replaces it;
+  destroying it confirms its name and deletes its VMs and data.
+* `tulpar_san_lun` — a LUN attached as shared LVM storage (`create = true` makes its volume group, the provider
+  confirming with its WWID), any change replaces it; `tulpar_san_iscsi_target` — an iSCSI target changed whole, its
+  CHAP password write-only (`chap_password_wo`). Destroying either removes it from the seed only — the storage, the
+  data and the sessions stay — and says so as a warning.
+* Data sources: `tulpar_services` (the instances), `tulpar_san_luns` (the LUNs the nodes report, `free` — those a
+  `tulpar_san_lun` takes), `tulpar_tuning_rules` (Tulpar's rules and the nodes', with what the site makes of each).
+* Sets where the site keeps no order (a LUN's and a target's nodes, a LUN's content); a set the site keeps empty for
+  «every node» keeps the nodes named; a portal written otherwise than the site keeps it (`:3260`) is refused at plan.
 * What the site would rewrite is refused at plan in the form it keeps: a host in lower case, a network as its address
   (`10.1.0.0/16`, not `10.1.2.3/16`), `frame_deny` only `true`.
 * A missing capability names the Tulpar that brings it (`k8s`, `services`, `san`, `tuning` — 1.34.0) and the

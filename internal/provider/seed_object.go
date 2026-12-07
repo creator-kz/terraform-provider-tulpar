@@ -13,6 +13,7 @@ import (
 
 	"github.com/hashicorp/terraform-plugin-framework-validators/int64validator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/listvalidator"
+	"github.com/hashicorp/terraform-plugin-framework-validators/setvalidator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
@@ -24,6 +25,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/listplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/objectplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/setplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
@@ -67,6 +69,10 @@ type bkField struct {
 	falseOnly  bool  // a flag the site keeps only when false
 	trueOnly   bool  // a flag the site keeps only when true (1.34: a middleware's frame_deny)
 	cidr       bool  // a list of networks, each as the site writes it (its address: 10.0.0.0/8)
+	portal     bool  // a list of iSCSI portals, each as the site writes it (the port 3260 left out)
+	// emptyMeansAll: a set the site keeps empty when it names everything (a LUN's nodes — all of its cluster): read
+	// empty, the value planned is kept
+	emptyMeansAll bool
 }
 
 // bkSecret is a write-only secret of the objects of one type, written by `PUT /backup/{kind}/{name}/secret`.
@@ -96,7 +102,12 @@ type seedResource struct {
 	inline                      *bkInline
 	// waits: a change answers 202 with the platform job that applies it, which is waited for (1.34: the ingress)
 	waits bool
-	check func(ctx context.Context, cfg getter, diags *diag.Diagnostics) // more of ValidateConfig
+	// flatten turns the API's answer into the fields (a target's nested `chap`); prepare completes a body before it
+	// is sent (a LUN's confirmation); deleteSays — a removal's warning title, its text the API's message
+	flatten    func(got map[string]any)
+	prepare    func(name string, body map[string]any)
+	deleteSays string
+	check      func(ctx context.Context, cfg getter, diags *diag.Diagnostics) // more of ValidateConfig
 }
 
 var (
@@ -136,12 +147,18 @@ func (f bkField) attribute() schema.Attribute {
 		} else if comp {
 			pm = append(pm, int64planmodifier.UseStateForUnknown())
 		}
+		if f.replace {
+			pm = append(pm, int64planmodifier.RequiresReplace())
+		}
 		return schema.Int64Attribute{Optional: opt, Required: req, Computed: comp, MarkdownDescription: desc,
 			Validators: v, PlanModifiers: pm}
 	case "bool":
 		var pm []planmodifier.Bool
 		if comp {
 			pm = append(pm, boolplanmodifier.UseStateForUnknown())
+		}
+		if f.replace {
+			pm = append(pm, boolplanmodifier.RequiresReplace())
 		}
 		var v []validator.Bool
 		if f.falseOnly {
@@ -160,6 +177,9 @@ func (f bkField) attribute() schema.Attribute {
 		if f.cidr {
 			v = append(v, cidrList{})
 		}
+		if f.portal {
+			v = append(v, portalList{})
+		}
 		if f.kind == "ints" && (f.min != 0 || f.max != 0) {
 			v = append(v, listvalidator.ValueInt64sAre(int64validator.Between(f.min, f.max)))
 		}
@@ -173,11 +193,34 @@ func (f bkField) attribute() schema.Attribute {
 		if comp {
 			pm = append(pm, listplanmodifier.UseStateForUnknown())
 		}
+		if f.replace {
+			pm = append(pm, listplanmodifier.RequiresReplace())
+		}
 		elem := attr.Type(types.StringType)
 		if f.kind == "ints" {
 			elem = types.Int64Type
 		}
 		return schema.ListAttribute{ElementType: elem, Optional: opt, Required: req, Computed: comp,
+			MarkdownDescription: desc, Validators: v, PlanModifiers: pm}
+	case "set":
+		var v []validator.Set
+		if f.re != nil {
+			v = append(v, setvalidator.ValueStringsAre(stringvalidator.RegexMatches(f.re, f.reSays)))
+		}
+		if len(f.enum) > 0 {
+			v = append(v, setvalidator.ValueStringsAre(stringvalidator.OneOf(f.enum...)))
+		}
+		if f.minItems > 0 {
+			v = append(v, setvalidator.SizeAtLeast(int(f.minItems)))
+		}
+		var pm []planmodifier.Set
+		if comp {
+			pm = append(pm, setplanmodifier.UseStateForUnknown())
+		}
+		if f.replace {
+			pm = append(pm, setplanmodifier.RequiresReplace())
+		}
+		return schema.SetAttribute{ElementType: types.StringType, Optional: opt, Required: req, Computed: comp,
 			MarkdownDescription: desc, Validators: v, PlanModifiers: pm}
 	case "object":
 		sub := map[string]schema.Attribute{}
@@ -187,6 +230,9 @@ func (f bkField) attribute() schema.Attribute {
 		var pm []planmodifier.Object
 		if comp {
 			pm = append(pm, objectplanmodifier.UseStateForUnknown())
+		}
+		if f.replace {
+			pm = append(pm, objectplanmodifier.RequiresReplace())
 		}
 		return schema.SingleNestedAttribute{Optional: opt, Required: req, Computed: comp, MarkdownDescription: desc,
 			Attributes: sub, PlanModifiers: pm}
@@ -199,8 +245,12 @@ func (f bkField) attribute() schema.Attribute {
 		if f.minItems > 0 {
 			v = append(v, listvalidator.SizeAtLeast(int(f.minItems)))
 		}
-		return schema.ListNestedAttribute{Optional: opt, Required: req, MarkdownDescription: desc, Validators: v,
-			NestedObject: schema.NestedAttributeObject{Attributes: sub}}
+		var pm []planmodifier.List
+		if comp {
+			pm = append(pm, listplanmodifier.UseStateForUnknown())
+		}
+		return schema.ListNestedAttribute{Optional: opt, Required: req, Computed: comp, MarkdownDescription: desc,
+			Validators: v, PlanModifiers: pm, NestedObject: schema.NestedAttributeObject{Attributes: sub}}
 	}
 	var v []validator.String
 	if f.re != nil {
@@ -232,6 +282,8 @@ func (f bkField) attrType() attr.Type {
 		return types.ListType{ElemType: types.StringType}
 	case "ints":
 		return types.ListType{ElemType: types.Int64Type}
+	case "set":
+		return types.SetType{ElemType: types.StringType}
 	case "object", "objects":
 		at := map[string]attr.Type{}
 		for _, s := range f.sub {
@@ -300,7 +352,7 @@ func (r *seedResource) ValidateConfig(ctx context.Context, req resource.Validate
 	if s := r.secret; s != nil {
 		r.onlyOfType(ctx, req.Config, s.attr, s.onlyType, &resp.Diagnostics)
 	}
-	if s := r.inline; s != nil {
+	if s := r.inline; s != nil && s.onlyType != "" {
 		r.onlyOfType(ctx, req.Config, s.attr, s.onlyType, &resp.Diagnostics)
 	}
 }
@@ -374,6 +426,16 @@ func fieldValue(ctx context.Context, g getter, p path.Path, f bkField, diags *di
 		out := []int64{}
 		diags.Append(v.ElementsAs(ctx, &out, false)...)
 		return out
+	case "set":
+		var v types.Set
+		diags.Append(g.GetAttribute(ctx, p, &v)...)
+		if v.IsNull() || v.IsUnknown() {
+			return nil
+		}
+		out := []string{}
+		diags.Append(v.ElementsAs(ctx, &out, false)...)
+		sort.Strings(out) // a set's order is none: sorted, the bodies of the state and the plan compare
+		return out
 	case "objects":
 		var v types.List
 		diags.Append(g.GetAttribute(ctx, p, &v)...)
@@ -438,6 +500,18 @@ func attrValue(ctx context.Context, f bkField, v any, diags *diag.Diagnostics) a
 		l, d := types.ListValueFrom(ctx, types.StringType, out)
 		diags.Append(d...)
 		return l
+	case "set":
+		items, ok := v.([]any)
+		if v == nil || !ok {
+			return types.SetNull(types.StringType)
+		}
+		out := make([]string, 0, len(items))
+		for _, x := range items {
+			out = append(out, asString(x))
+		}
+		s, d := types.SetValueFrom(ctx, types.StringType, out)
+		diags.Append(d...)
+		return s
 	case "ints":
 		items, ok := v.([]any)
 		if v == nil || !ok {
@@ -490,8 +564,14 @@ func attrValue(ctx context.Context, f bkField, v any, diags *diag.Diagnostics) a
 	return types.StringValue(asString(v))
 }
 
+// stateLike is a state being written that is read too (what was planned).
+type stateLike interface {
+	getter
+	setter
+}
+
 // read fills the state from the API (the ETag into private); false — the object is gone.
-func (r *seedResource) read(ctx context.Context, name string, st setter, p private, diags *diag.Diagnostics) bool {
+func (r *seedResource) read(ctx context.Context, name string, st stateLike, p private, diags *diag.Diagnostics) bool {
 	resp, err := r.c.Do(ctx, client.Request{Path: r.path(name)})
 	if err != nil {
 		if client.IsNotFound(err) {
@@ -505,9 +585,19 @@ func (r *seedResource) read(ctx context.Context, name string, st setter, p priva
 		diags.AddError("Cannot read "+r.title, err.Error())
 		return true
 	}
+	if r.flatten != nil {
+		r.flatten(got)
+	}
 	diags.Append(st.SetAttribute(ctx, path.Root("id"), asString(got[r.keyName()]))...)
 	diags.Append(st.SetAttribute(ctx, path.Root(r.keyName()), asString(got[r.keyName()]))...)
 	for _, f := range r.fields {
+		if items, _ := got[f.name].([]any); f.emptyMeansAll && len(items) == 0 {
+			var was types.Set
+			if d := st.GetAttribute(ctx, path.Root(f.name), &was); !d.HasError() && known(was) &&
+				len(was.Elements()) > 0 {
+				continue // «all», named one by one as planned
+			}
+		}
 		diags.Append(st.SetAttribute(ctx, path.Root(f.name), attrValue(ctx, f, got[f.name], diags))...)
 	}
 	if r.secret != nil {
@@ -522,12 +612,16 @@ func (r *seedResource) read(ctx context.Context, name string, st setter, p priva
 
 // send makes a change: an object whose changes run a platform job (waits) waits for the job.
 func (r *seedResource) send(ctx context.Context, req client.Request) error {
-	if r.waits {
-		_, _, err := r.c.Change(ctx, req)
-		return err
-	}
-	_, err := r.c.Do(ctx, req)
+	_, err := r.sendResp(ctx, req)
 	return err
+}
+
+func (r *seedResource) sendResp(ctx context.Context, req client.Request) (*client.Response, error) {
+	if r.waits {
+		resp, _, err := r.c.Change(ctx, req)
+		return resp, err
+	}
+	return r.c.Do(ctx, req)
 }
 
 // withInline adds the inline write-only field of the configuration to a body, when it has one.
@@ -575,6 +669,9 @@ func (r *seedResource) Create(ctx context.Context, req resource.CreateRequest, r
 	}
 	if r.inline != nil {
 		r.withInline(ctx, req.Config, body, &resp.Diagnostics)
+	}
+	if r.prepare != nil {
+		r.prepare(name, body)
 	}
 	// the state stays null until the object is made: a refused create records nothing — a recorded one would be
 	// tainted, and the next apply would delete the site's object of that name (made outside this configuration)
@@ -641,6 +738,9 @@ func (r *seedResource) Update(ctx context.Context, req resource.UpdateRequest, r
 		if resend {
 			r.withInline(ctx, req.Config, body, &resp.Diagnostics)
 		}
+		if r.prepare != nil {
+			r.prepare(name, body)
+		}
 		err := r.send(ctx, client.Request{Method: "PUT", Path: r.path(name), Body: body,
 			IfMatch: etagOf(ctx, req.Private)})
 		if err != nil {
@@ -693,10 +793,18 @@ func (r *seedResource) Delete(ctx context.Context, req resource.DeleteRequest, r
 	if r.confirm {
 		query = url.Values{"confirm": {name}} // destroying it is the confirmation
 	}
-	err := r.send(ctx, client.Request{Method: "DELETE", Path: r.path(name), Query: query,
+	answer, err := r.sendResp(ctx, client.Request{Method: "DELETE", Path: r.path(name), Query: query,
 		IfMatch: etagOf(ctx, req.Private)})
 	if err != nil && !client.IsNotFound(err) {
 		fail(&resp.Diagnostics, "Cannot delete "+r.title, err)
+		return
+	}
+	if err == nil && r.deleteSays != "" && answer != nil {
+		var said struct {
+			Message string `json:"message"`
+		}
+		_ = answer.JSON(&said)
+		resp.Diagnostics.AddWarning(r.deleteSays, said.Message)
 	}
 }
 
