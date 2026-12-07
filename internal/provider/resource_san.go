@@ -107,7 +107,8 @@ func init() {
 					{name: "chap_secret", kind: "string", re: sanSecretRE,
 						reSays: "must be a secret's name: lower-case Latin letters, digits and _, a letter first",
 						desc: "The name of the secret of Tulpar's secrets that keeps CHAP's password (one of Tulpar's " +
-							"own is refused)."},
+							"own, or one another function keeps — `k8s_ingress_auth_*`, `backup_*`, `bmc_*` — is " +
+							"refused)."},
 				},
 				inline: &bkInline{attr: "chap_password_wo", version: "chap_password_wo_version", field: "chap_password",
 					set: "password_set", desc: "CHAP's password (12–128 printable ASCII characters), kept in the " +

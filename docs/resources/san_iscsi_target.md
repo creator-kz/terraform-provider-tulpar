@@ -45,7 +45,7 @@ resource "tulpar_san_iscsi_target" "array" {
 
 - `chap_password_wo` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) CHAP's password (12–128 printable ASCII characters), kept in the secret `chap_secret`. Write-only (Terraform 1.11+ or OpenTofu 1.11+): never in the plan or the state; sent when the resource is made and when `chap_password_wo_version` changes.
 - `chap_password_wo_version` (Number) Change it (1, 2, …) to send `chap_password_wo` again.
-- `chap_secret` (String) The name of the secret of Tulpar's secrets that keeps CHAP's password (one of Tulpar's own is refused).
+- `chap_secret` (String) The name of the secret of Tulpar's secrets that keeps CHAP's password (one of Tulpar's own, or one another function keeps — `k8s_ingress_auth_*`, `backup_*`, `bmc_*` — is refused).
 - `chap_user` (String) CHAP's user (with `chap_secret`).
 - `nodes` (Set of String) The nodes that log in to it (every node of the site — leave it out). Not given — the site's default (kept once read).
 

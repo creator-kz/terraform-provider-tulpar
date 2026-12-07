@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.4.0 (unreleased)
+## 0.4.0 (2026-12-07)
 
 For Tulpar VE 1.34.0 or later: Kubernetes, data services, SAN and node tuning.
 
