@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.6.0 (unreleased)
+
+For Tulpar VE 1.36.0 or later: server provisioning, the network fabric and the controllers.
+
+* `tulpar_bmc` — a server's BMC (Redfish): its account, its password write-only (`password_wo`,
+  `password_wo_version`; the site answers only `password_set`), its TLS — a certificate no trusted CA signed is
+  refused with the SHA-256 fingerprint it presents, to compare and pin in `tls_fingerprint` (`insecure` only where
+  it cannot be pinned, never with a pinned one); read with its ETag and changed whole under `If-Match`.
+* `tulpar_provision_server` — a server approved into the seed as a node: found by `serial` or `mac` among the servers
+  that announced themselves (one never seen is refused, saying how to bring it: PXE or its BMC), approved with the
+  console's checks; nothing changes in place. Destroyed — rejected while it is not installed, its approval undone
+  (the node it wrote leaves the seed); an installed server stays the node it is, with a warning. Imported as
+  `serial/<serial number>` or `mac/<MAC>`; `state` says where it is.
+* The data sources `tulpar_provision_servers` (the servers with where they are; `state`), `tulpar_fabric` (a
+  cluster's EVPN-VXLAN fabric from its nodes' reports: nodes, tunnels, BGP sessions, VNets, problems — never a key)
+  and `tulpar_controllers` (the active node, the epoch, each standby's replica). Applying the fabric again and handing
+  the controller's role over are actions of the API (`POST /fabric/apply`, `POST /controllers/handover`).
+* A missing capability names the Tulpar that brings it (`provision`, `fabric`, `controllers` — 1.36.0) and the
+  licence's function.
+* The compatibility guide has the rows of 0.5.x and 0.6.x.
+
 ## 0.5.0 (2026-12-07)
 
 For Tulpar VE 1.35.0 or later: configuration management — Ansible, Jenkins and Puppet.
