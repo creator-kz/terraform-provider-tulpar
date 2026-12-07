@@ -41,12 +41,14 @@ func (c *Client) Index(ctx context.Context) (*Index, error) {
 
 // closedBy names the function of the site's licence a capability needs.
 var closedBy = map[string]string{"ipam": "ipam", "backup": "backup", "vdi": "vdi", "k8s": "k8s",
-	"services": "services", "san": "san", "tuning": "tuning", "cm": "cm", "provision": "provision", "fabric": "fabric"}
+	"services": "services", "san": "san", "tuning": "tuning", "cm": "cm", "provision": "provision", "fabric": "fabric",
+	"oncall": "oncall", "gsm": "gsm", "updates": "updates", "ai": "ai"}
 
 // since is the Tulpar that brought a capability (the rest came with 1.31.0).
 var since = map[string]string{"backup": "1.32.0", "vdi": "1.33.0", "k8s": "1.34.0", "services": "1.34.0",
 	"san": "1.34.0", "tuning": "1.34.0", "cm": "1.35.0", "provision": "1.36.0", "fabric": "1.36.0",
-	"controllers": "1.36.0"}
+	"controllers": "1.36.0", "settings": "1.37.0", "notify": "1.37.0", "oncall": "1.37.0", "gsm": "1.37.0",
+	"licence.keys": "1.37.0", "updates": "1.37.0", "ai": "1.37.0"}
 
 // Need is nil when the API has every capability named, else an error naming the missing ones, the site's version
 // and what brings them.
