@@ -3,12 +3,12 @@
 page_title: "tulpar_service Resource - tulpar"
 subcategory: ""
 description: |-
-  An instance of a data service — PostgreSQL, MariaDB, Redis, Valkey, RabbitMQ, Keycloak or OpenBao — on VMs of its own: planned by the site's resolver (VMs, addresses, hypervisors, VIPs), pinned into the seed (later instances never move it) and deployed by its platform job. An instance is not changed in place: any change of its attributes replaces it — its VMs and data are deleted and made anew. Destroying it confirms its name and deletes its VMs and data; one a Keycloak uses is not deleted. Its credentials are read once in the console («Show password») or by POST /services/{name}/reveal, never by the provider. Needs Tulpar 1.34.0+ and the licence's function «services».
+  An instance of a data service — PostgreSQL, MariaDB, Redis, Valkey, RabbitMQ, Keycloak or OpenBao — or, since Tulpar 1.35.0, a tool of configuration management (Ansible, Puppet, Jenkins) on VMs of its own: planned by the site's resolver (VMs, addresses, hypervisors, VIPs), pinned into the seed (later instances never move it) and deployed by its platform job. An instance is not changed in place: any change of its attributes replaces it — its VMs and data are deleted and made anew. Destroying it confirms its name and deletes its VMs and data; one a Keycloak uses is not deleted. Its credentials are read once in the console («Show password») or by POST /services/{name}/reveal, never by the provider. Needs Tulpar 1.34.0+ and the licence's function «services».
 ---
 
 # tulpar_service (Resource)
 
-An instance of a data service — PostgreSQL, MariaDB, Redis, Valkey, RabbitMQ, Keycloak or OpenBao — on VMs of its own: planned by the site's resolver (VMs, addresses, hypervisors, VIPs), pinned into the seed (later instances never move it) and deployed by its platform job. An instance is not changed in place: any change of its attributes replaces it — its VMs and data are deleted and made anew. Destroying it confirms its name and deletes its VMs and data; one a Keycloak uses is not deleted. Its credentials are read once in the console («Show password») or by `POST /services/{name}/reveal`, never by the provider. Needs Tulpar 1.34.0+ and the licence's function «services».
+An instance of a data service — PostgreSQL, MariaDB, Redis, Valkey, RabbitMQ, Keycloak or OpenBao — or, since Tulpar 1.35.0, a tool of configuration management (Ansible, Puppet, Jenkins) on VMs of its own: planned by the site's resolver (VMs, addresses, hypervisors, VIPs), pinned into the seed (later instances never move it) and deployed by its platform job. An instance is not changed in place: any change of its attributes replaces it — its VMs and data are deleted and made anew. Destroying it confirms its name and deletes its VMs and data; one a Keycloak uses is not deleted. Its credentials are read once in the console («Show password») or by `POST /services/{name}/reveal`, never by the provider. Needs Tulpar 1.34.0+ and the licence's function «services».
 
 ## Example Usage
 
@@ -50,15 +50,15 @@ output "db_endpoint" {
 
 ### Required
 
-- `kind` (String) The service.
+- `kind` (String) The service (`ansible`, `puppet`, `jenkins` — Tulpar 1.35.0+).
 - `name` (String) 2–20 lower-case Latin letters, digits and `-`, a letter first. Changing it makes a new instance.
 
 ### Optional
 
-- `members` (Number) Its VMs, as the scheme allows: 3 or 5 mostly; Galera 3–7, Keycloak 2–5, a Redis or Valkey cluster 6. Not given — the site's default (kept once read).
+- `members` (Number) Its VMs, as the scheme allows: 3 or 5 mostly; Galera 3–7, Keycloak 2–5, a Redis or Valkey cluster 6, Ansible's runners 2–3. Not given — the site's default (kept once read).
 - `mode` (String) `single` (one VM) or `ha` (a cluster of its members). Not given — the site's default (kept once read).
 - `options` (Attributes) The kind's options (the others are refused by the site). Not given — the site's default (kept once read). (see [below for nested schema](#nestedatt--options))
-- `scheme` (String) The scheme of an `ha` instance: `patroni` (PostgreSQL), `galera` (MariaDB), `sentinel` or `cluster` (Redis, Valkey), `cluster` (RabbitMQ, Keycloak), `raft` (OpenBao). Not given — the site's default (kept once read).
+- `scheme` (String) The scheme of an `ha` instance: `patroni` (PostgreSQL), `galera` (MariaDB), `sentinel` or `cluster` (Redis, Valkey), `cluster` (RabbitMQ, Keycloak), `raft` (OpenBao), `runners` (Ansible). Not given — the site's default (kept once read).
 - `size` (Attributes) A member's VM. Not given — the site's default (kept once read). (see [below for nested schema](#nestedatt--size))
 
 ### Read-Only
@@ -79,6 +79,9 @@ output "db_endpoint" {
 
 Optional:
 
+- `agent_size` (Attributes) Jenkins: an agent's VM. (see [below for nested schema](#nestedatt--options--agent_size))
+- `agents` (Number) Jenkins: its build agents (0–5).
+- `autosign` (Boolean) Puppet: the agents' certificates are signed by the site's password.
 - `database` (String) Keycloak: its database — `local` (a single VM's) or a PostgreSQL instance.
 - `hostname` (String) Keycloak: the name it answers.
 - `max_connections` (Number) PostgreSQL, MariaDB: connections (20–10000).
@@ -87,6 +90,16 @@ Optional:
 - `readonly_vip` (Boolean) PostgreSQL: a VIP of the replicas for reads.
 - `sync` (Boolean) PostgreSQL: synchronous replication.
 - `unseal` (String) OpenBao: `shamir` (keys given once) or `static`.
+
+<a id="nestedatt--options--agent_size"></a>
+### Nested Schema for `options.agent_size`
+
+Optional:
+
+- `cores` (Number) vCPUs (1–64).
+- `disk_gb` (Number) The disk, GB (8–16384).
+- `memory_mb` (Number) Memory, MiB (1024–524288).
+
 
 
 <a id="nestedatt--size"></a>

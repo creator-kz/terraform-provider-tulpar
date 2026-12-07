@@ -29,7 +29,8 @@ func init() {
 		return &seedResource{base: needing("services"), typeName: "_service", kind: "services",
 			title: "the data service's instance",
 			desc: "An instance of a data service — PostgreSQL, MariaDB, Redis, Valkey, RabbitMQ, Keycloak or OpenBao " +
-				"— on VMs of its own: planned by the site's resolver (VMs, addresses, hypervisors, VIPs), pinned into " +
+				"— or, since Tulpar 1.35.0, a tool of configuration management (Ansible, Puppet, Jenkins) on VMs of " +
+				"its own: planned by the site's resolver (VMs, addresses, hypervisors, VIPs), pinned into " +
 				"the seed (later instances never move it) and deployed by its platform job. An instance is not changed " +
 				"in place: any change of its attributes replaces it — its VMs and data are deleted and made anew. " +
 				"Destroying it confirms its name and deletes its VMs and data; one a Keycloak uses is not deleted. Its " +
@@ -41,15 +42,18 @@ func init() {
 			names:   "the instances of the site have one set of names", confirm: true, waits: true,
 			fields: append(replaceAll([]bkField{
 				{name: "kind", kind: "string", required: true,
-					enum: []string{"postgresql", "mariadb", "redis", "valkey", "rabbitmq", "keycloak", "openbao"},
-					desc: "The service."},
+					enum: []string{"postgresql", "mariadb", "redis", "valkey", "rabbitmq", "keycloak", "openbao",
+						"ansible", "puppet", "jenkins"},
+					desc: "The service (`ansible`, `puppet`, `jenkins` — Tulpar 1.35.0+)."},
 				{name: "mode", kind: "string", computed: true, enum: []string{"single", "ha"},
 					desc: "`single` (one VM) or `ha` (a cluster of its members)."},
 				{name: "scheme", kind: "string", computed: true, re: serviceSchemeRE, reSays: "must be a scheme's name",
 					desc: "The scheme of an `ha` instance: `patroni` (PostgreSQL), `galera` (MariaDB), `sentinel` or " +
-						"`cluster` (Redis, Valkey), `cluster` (RabbitMQ, Keycloak), `raft` (OpenBao)."},
+						"`cluster` (Redis, Valkey), `cluster` (RabbitMQ, Keycloak), `raft` (OpenBao), `runners` " +
+						"(Ansible)."},
 				{name: "members", kind: "int", computed: true, min: 1, max: 7,
-					desc: "Its VMs, as the scheme allows: 3 or 5 mostly; Galera 3–7, Keycloak 2–5, a Redis or Valkey cluster 6."},
+					desc: "Its VMs, as the scheme allows: 3 or 5 mostly; Galera 3–7, Keycloak 2–5, a Redis or Valkey " +
+						"cluster 6, Ansible's runners 2–3."},
 				{name: "size", kind: "object", computed: true, desc: "A member's VM.",
 					sub: []bkField{
 						{name: "cores", kind: "int", computed: true, min: 1, max: 64, desc: "vCPUs (1–64)."},
@@ -74,6 +78,15 @@ func init() {
 							desc: "Keycloak: the name it answers."},
 						{name: "unseal", kind: "string", enum: []string{"shamir", "static"},
 							desc: "OpenBao: `shamir` (keys given once) or `static`."},
+						{name: "autosign", kind: "bool",
+							desc: "Puppet: the agents' certificates are signed by the site's password."},
+						{name: "agents", kind: "int", min: 0, max: 5, desc: "Jenkins: its build agents (0–5)."},
+						{name: "agent_size", kind: "object", desc: "Jenkins: an agent's VM.", sub: []bkField{
+							{name: "cores", kind: "int", min: 1, max: 64, desc: "vCPUs (1–64)."},
+							{name: "memory_mb", kind: "int", min: 1024, max: 524288,
+								desc: "Memory, MiB (1024–524288)."},
+							{name: "disk_gb", kind: "int", min: 8, max: 16384, desc: "The disk, GB (8–16384)."},
+						}},
 					}},
 			}),
 				ro("ips", "list", "Its members' addresses."),

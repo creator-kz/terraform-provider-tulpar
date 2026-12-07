@@ -20,12 +20,16 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/boolplanmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64default"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/listplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/objectplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/setdefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/setplanmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringdefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
@@ -73,6 +77,22 @@ type bkField struct {
 	// emptyMeansAll: a set the site keeps empty when it names everything (a LUN's nodes — all of its cluster): read
 	// empty, the value planned is kept
 	emptyMeansAll bool
+	// dflt: the value an omitted attribute has (Tulpar 1.35: the definitions of configuration management, whose
+	// answers carry every field) — "" for a string, false, a number, []string{} for an empty set or set of objects;
+	// nil — none
+	dflt any
+	// createOnly: sent when the object is made only, kept from the plan (an Ansible credential's generate); it
+	// replaces the object when it changes
+	createOnly bool
+	// nonEmpty: a string given is not empty (a field of a set's object: the site's "" reads as not given)
+	nonEmpty bool
+}
+
+// bkFiles is a map of the object's files (path → content) the resource writes through `PUT {path}/file` and
+// removes through `DELETE {path}/file?path=` (1.35: an Ansible project's, a Puppet environment's code in the
+// console); files it does not name are left. onlySource — the value of `source` that has them ("local").
+type bkFiles struct {
+	attr, onlySource, desc string
 }
 
 // bkSecret is a write-only secret of the objects of one type, written by `PUT /backup/{kind}/{name}/secret`.
@@ -108,6 +128,11 @@ type seedResource struct {
 	prepare    func(name string, body map[string]any)
 	deleteSays string
 	check      func(ctx context.Context, cfg getter, diags *diag.Diagnostics) // more of ValidateConfig
+	files      *bkFiles
+	// scope: the attribute that names the object's owner in its path (1.35: `instance` — a Jenkins or Puppet
+	// instance: `{prefix}{instance}/{kind}/{name}`, imported as `instance/name`); "" — none
+	scope, scopeDesc string
+	scopeRE          *regexp.Regexp
 }
 
 var (
@@ -131,6 +156,10 @@ func (f bkField) attribute() schema.Attribute {
 	desc := f.desc
 	if comp {
 		desc += " Not given — the site's default (kept once read)."
+	}
+	if f.dflt != nil && !f.required {
+		comp = true
+		return f.withDefault(desc)
 	}
 	if f.readOnly {
 		opt, req, comp = false, false, true
@@ -236,6 +265,13 @@ func (f bkField) attribute() schema.Attribute {
 		}
 		return schema.SingleNestedAttribute{Optional: opt, Required: req, Computed: comp, MarkdownDescription: desc,
 			Attributes: sub, PlanModifiers: pm}
+	case "objectset":
+		sub := map[string]schema.Attribute{}
+		for _, s := range f.sub {
+			sub[s.name] = s.attribute()
+		}
+		return schema.SetNestedAttribute{Optional: opt, Required: req, MarkdownDescription: desc,
+			NestedObject: schema.NestedAttributeObject{Attributes: sub}}
 	case "objects":
 		sub := map[string]schema.Attribute{}
 		for _, s := range f.sub {
@@ -252,13 +288,7 @@ func (f bkField) attribute() schema.Attribute {
 		return schema.ListNestedAttribute{Optional: opt, Required: req, Computed: comp, MarkdownDescription: desc,
 			Validators: v, PlanModifiers: pm, NestedObject: schema.NestedAttributeObject{Attributes: sub}}
 	}
-	var v []validator.String
-	if f.re != nil {
-		v = append(v, stringvalidator.RegexMatches(f.re, f.reSays))
-	}
-	if len(f.enum) > 0 {
-		v = append(v, stringvalidator.OneOf(f.enum...))
-	}
+	v := f.stringValidators()
 	var pm []planmodifier.String
 	if f.replace {
 		pm = append(pm, stringplanmodifier.RequiresReplace())
@@ -270,6 +300,64 @@ func (f bkField) attribute() schema.Attribute {
 	}
 	return schema.StringAttribute{Optional: opt, Required: req, Computed: comp, MarkdownDescription: desc,
 		Validators: v, PlanModifiers: pm}
+}
+
+func (f bkField) stringValidators() []validator.String {
+	var v []validator.String
+	if f.re != nil {
+		v = append(v, stringvalidator.RegexMatches(f.re, f.reSays))
+	}
+	if len(f.enum) > 0 {
+		v = append(v, stringvalidator.OneOf(f.enum...))
+	}
+	if f.nonEmpty {
+		v = append(v, stringvalidator.LengthAtLeast(1))
+	}
+	return v
+}
+
+// withDefault: an attribute with the value an omitted one has (dflt) — what the site keeps then, so a field taken
+// out of the configuration is set back, not kept.
+func (f bkField) withDefault(desc string) schema.Attribute {
+	switch f.kind {
+	case "bool":
+		var pm []planmodifier.Bool
+		if f.replace {
+			pm = append(pm, boolplanmodifier.RequiresReplace())
+		}
+		return schema.BoolAttribute{Optional: true, Computed: true, Default: booldefault.StaticBool(f.dflt.(bool)),
+			MarkdownDescription: desc, PlanModifiers: pm}
+	case "int":
+		var v []validator.Int64
+		if f.min != 0 || f.max != 0 {
+			v = append(v, int64validator.Between(f.min, f.max))
+		}
+		return schema.Int64Attribute{Optional: true, Computed: true, Default: int64default.StaticInt64(f.dflt.(int64)),
+			MarkdownDescription: desc, Validators: v}
+	case "set":
+		var v []validator.Set
+		if f.re != nil {
+			v = append(v, setvalidator.ValueStringsAre(stringvalidator.RegexMatches(f.re, f.reSays)))
+		}
+		return schema.SetAttribute{ElementType: types.StringType, Optional: true, Computed: true,
+			Default: setdefault.StaticValue(types.SetValueMust(types.StringType, []attr.Value{})), MarkdownDescription: desc,
+			Validators: v}
+	case "objectset":
+		sub := map[string]schema.Attribute{}
+		for _, s := range f.sub {
+			sub[s.name] = s.attribute()
+		}
+		et := f.attrType().(types.SetType).ElemType
+		return schema.SetNestedAttribute{Optional: true, Computed: true,
+			Default: setdefault.StaticValue(types.SetValueMust(et, []attr.Value{})), MarkdownDescription: desc,
+			NestedObject: schema.NestedAttributeObject{Attributes: sub}}
+	}
+	var pm []planmodifier.String
+	if f.replace {
+		pm = append(pm, stringplanmodifier.RequiresReplace())
+	}
+	return schema.StringAttribute{Optional: true, Computed: true, Default: stringdefault.StaticString(f.dflt.(string)),
+		MarkdownDescription: desc, Validators: f.stringValidators(), PlanModifiers: pm}
 }
 
 func (f bkField) attrType() attr.Type {
@@ -284,13 +372,16 @@ func (f bkField) attrType() attr.Type {
 		return types.ListType{ElemType: types.Int64Type}
 	case "set":
 		return types.SetType{ElemType: types.StringType}
-	case "object", "objects":
+	case "object", "objects", "objectset":
 		at := map[string]attr.Type{}
 		for _, s := range f.sub {
 			at[s.name] = s.attrType()
 		}
 		if f.kind == "objects" {
 			return types.ListType{ElemType: types.ObjectType{AttrTypes: at}}
+		}
+		if f.kind == "objectset" {
+			return types.SetType{ElemType: types.ObjectType{AttrTypes: at}}
 		}
 		return types.ObjectType{AttrTypes: at}
 	}
@@ -311,6 +402,17 @@ func (r *seedResource) Schema(_ context.Context, _ resource.SchemaRequest, resp 
 	}
 	for _, f := range r.fields {
 		attrs[f.name] = f.attribute()
+	}
+	if r.scope != "" {
+		attrs[r.scope] = schema.StringAttribute{Required: true, PlanModifiers: replace, MarkdownDescription: r.scopeDesc,
+			Validators: []validator.String{stringvalidator.RegexMatches(r.scopeRE, "must be an instance's name")}}
+		attrs["id"] = schema.StringAttribute{Computed: true, PlanModifiers: keepID,
+			MarkdownDescription: "`" + r.scope + "/" + r.keyName() + "`."}
+	}
+	if fl := r.files; fl != nil {
+		attrs[fl.attr] = schema.MapAttribute{ElementType: types.StringType, Optional: true,
+			MarkdownDescription: fl.desc + " Only the files named here are the resource's: it writes them, removes " +
+				"those taken out of the map and leaves the others."}
 	}
 	if s := r.secret; s != nil {
 		attrs[s.attr] = schema.StringAttribute{Optional: true, Sensitive: true, WriteOnly: true,
@@ -340,6 +442,10 @@ func (r *seedResource) path(name string) string {
 	if prefix == "" {
 		prefix = "/backup/"
 	}
+	if r.scope != "" { // «instance/name»
+		inst, own, _ := strings.Cut(name, "/")
+		return prefix + url.PathEscape(inst) + "/" + r.kind + "/" + url.PathEscape(own)
+	}
 	return prefix + r.kind + "/" + url.PathEscape(name)
 }
 
@@ -348,6 +454,17 @@ func (r *seedResource) ValidateConfig(ctx context.Context, req resource.Validate
 	resp *resource.ValidateConfigResponse) {
 	if r.check != nil {
 		r.check(ctx, req.Config, &resp.Diagnostics)
+	}
+	if fl := r.files; fl != nil && fl.onlySource != "" {
+		var src types.String
+		var files types.Map
+		resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("source"), &src)...)
+		resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root(fl.attr), &files)...)
+		if !files.IsNull() && known(src) && !src.IsNull() && src.ValueString() != fl.onlySource {
+			resp.Diagnostics.AddAttributeError(path.Root(fl.attr), "No files for this source",
+				fmt.Sprintf("Only %s with `source = \"%s\"` keeps its files in the console: remove %s.", r.title,
+					fl.onlySource, fl.attr))
+		}
 	}
 	if s := r.secret; s != nil {
 		r.onlyOfType(ctx, req.Config, s.attr, s.onlyType, &resp.Diagnostics)
@@ -382,7 +499,7 @@ type setter interface {
 func (r *seedResource) body(ctx context.Context, g getter, diags *diag.Diagnostics) map[string]any {
 	out := map[string]any{}
 	for _, f := range r.fields {
-		if f.readOnly {
+		if f.readOnly || f.createOnly {
 			continue
 		}
 		if v := fieldValue(ctx, g, path.Root(f.name), f, diags); v != nil {
@@ -390,6 +507,17 @@ func (r *seedResource) body(ctx context.Context, g getter, diags *diag.Diagnosti
 		}
 	}
 	return out
+}
+
+// createFields adds the fields sent when the object is made only.
+func (r *seedResource) createFields(ctx context.Context, g getter, body map[string]any, diags *diag.Diagnostics) {
+	for _, f := range r.fields {
+		if f.createOnly {
+			if v := fieldValue(ctx, g, path.Root(f.name), f, diags); v != nil {
+				body[f.name] = v
+			}
+		}
+	}
 }
 
 func fieldValue(ctx context.Context, g getter, p path.Path, f bkField, diags *diag.Diagnostics) any {
@@ -435,6 +563,24 @@ func fieldValue(ctx context.Context, g getter, p path.Path, f bkField, diags *di
 		out := []string{}
 		diags.Append(v.ElementsAs(ctx, &out, false)...)
 		sort.Strings(out) // a set's order is none: sorted, the bodies of the state and the plan compare
+		return out
+	case "objectset":
+		var v types.Set
+		diags.Append(g.GetAttribute(ctx, p, &v)...)
+		if v.IsNull() || v.IsUnknown() {
+			return nil
+		}
+		out := []map[string]any{}
+		for _, e := range v.Elements() {
+			item := map[string]any{}
+			for _, s := range f.sub {
+				if x := fieldValue(ctx, g, p.AtSetValue(e).AtName(s.name), s, diags); x != nil {
+					item[s.name] = x
+				}
+			}
+			out = append(out, item)
+		}
+		sort.Slice(out, func(i, j int) bool { return fmt.Sprint(out[i]) < fmt.Sprint(out[j]) }) // a set: no order
 		return out
 	case "objects":
 		var v types.List
@@ -544,6 +690,33 @@ func attrValue(ctx context.Context, f bkField, v any, diags *diag.Diagnostics) a
 		l, d := types.ListValue(ot, out)
 		diags.Append(d...)
 		return l
+	case "objectset":
+		ot := f.attrType().(types.SetType).ElemType.(types.ObjectType)
+		items, ok := v.([]any)
+		if v == nil || !ok {
+			return types.SetNull(ot)
+		}
+		out := make([]attr.Value, 0, len(items))
+		for _, x := range items {
+			m, _ := x.(map[string]any)
+			vals := map[string]attr.Value{}
+			for _, s := range f.sub {
+				val := m[s.name]
+				if str, isStr := val.(string); isStr && str == "" && !s.required {
+					val = nil // the site's "" — not given (a given one is never empty: nonEmpty)
+				}
+				if list, isList := val.([]any); isList && len(list) == 0 && !s.required {
+					val = nil
+				}
+				vals[s.name] = attrValue(ctx, s, val, diags)
+			}
+			o, d := types.ObjectValue(ot.AttrTypes, vals)
+			diags.Append(d...)
+			out = append(out, o)
+		}
+		s, d := types.SetValue(ot, out)
+		diags.Append(d...)
+		return s
 	case "object":
 		at := f.attrType().(types.ObjectType).AttrTypes
 		m, ok := v.(map[string]any)
@@ -588,9 +761,18 @@ func (r *seedResource) read(ctx context.Context, name string, st stateLike, p pr
 	if r.flatten != nil {
 		r.flatten(got)
 	}
-	diags.Append(st.SetAttribute(ctx, path.Root("id"), asString(got[r.keyName()]))...)
+	id := asString(got[r.keyName()])
+	if r.scope != "" {
+		inst, _, _ := strings.Cut(name, "/")
+		id = inst + "/" + id
+		diags.Append(st.SetAttribute(ctx, path.Root(r.scope), inst)...)
+	}
+	diags.Append(st.SetAttribute(ctx, path.Root("id"), id)...)
 	diags.Append(st.SetAttribute(ctx, path.Root(r.keyName()), asString(got[r.keyName()]))...)
 	for _, f := range r.fields {
+		if f.createOnly {
+			continue // not read back: as planned
+		}
 		if items, _ := got[f.name].([]any); f.emptyMeansAll && len(items) == 0 {
 			var was types.Set
 			if d := st.GetAttribute(ctx, path.Root(f.name), &was); !d.HasError() && known(was) &&
@@ -607,7 +789,86 @@ func (r *seedResource) read(ctx context.Context, name string, st stateLike, p pr
 		diags.Append(st.SetAttribute(ctx, path.Root(r.inline.set), truthy(got[r.inline.set]))...)
 	}
 	keepETag(ctx, p, resp.ETag, diags)
+	if r.files != nil {
+		r.readFiles(ctx, name, st, diags)
+	}
 	return true
+}
+
+// readFiles: the content the site has of each file the state names (one gone — out of the map).
+func (r *seedResource) readFiles(ctx context.Context, name string, st stateLike, diags *diag.Diagnostics) {
+	var files types.Map
+	diags.Append(st.GetAttribute(ctx, path.Root(r.files.attr), &files)...)
+	if files.IsNull() || files.IsUnknown() {
+		return
+	}
+	now := map[string]string{}
+	for p := range files.Elements() {
+		resp, err := r.c.Do(ctx, client.Request{Path: r.path(name) + "/file", Query: url.Values{"path": {p}}})
+		if client.IsNotFound(err) {
+			continue
+		}
+		if err != nil {
+			fail(diags, "Cannot read a file of "+r.title, err)
+			return
+		}
+		var got struct {
+			Content string `json:"content"`
+		}
+		if err := resp.JSON(&got); err != nil {
+			diags.AddError("Cannot read a file of "+r.title, err.Error())
+			return
+		}
+		now[p] = got.Content
+	}
+	m, d := types.MapValueFrom(ctx, types.StringType, now)
+	diags.Append(d...)
+	diags.Append(st.SetAttribute(ctx, path.Root(r.files.attr), m)...)
+}
+
+// writeFiles: the files of the plan the state lacks or has otherwise written, those of the state the plan leaves
+// out removed (a new object: was is null).
+func (r *seedResource) writeFiles(ctx context.Context, name string, was, now types.Map, diags *diag.Diagnostics) {
+	before, after := map[string]string{}, map[string]string{}
+	if !was.IsNull() && !was.IsUnknown() {
+		diags.Append(was.ElementsAs(ctx, &before, false)...)
+	}
+	if !now.IsNull() && !now.IsUnknown() {
+		diags.Append(now.ElementsAs(ctx, &after, false)...)
+	}
+	paths := make([]string, 0, len(after))
+	for p := range after {
+		paths = append(paths, p)
+	}
+	sort.Strings(paths)
+	for _, p := range paths {
+		if old, ok := before[p]; ok && old == after[p] {
+			continue
+		}
+		if _, err := r.c.Do(ctx, client.Request{Method: "PUT", Path: r.path(name) + "/file",
+			Body: map[string]any{"path": p, "content": after[p]}}); err != nil {
+			fail(diags, "Cannot write the file "+p+" of "+r.title, err)
+			return
+		}
+	}
+	for p := range before {
+		if _, keep := after[p]; keep {
+			continue
+		}
+		_, err := r.c.Do(ctx, client.Request{Method: "DELETE", Path: r.path(name) + "/file",
+			Query: url.Values{"path": {p}}})
+		if err != nil && !client.IsNotFound(err) {
+			fail(diags, "Cannot remove the file "+p+" of "+r.title, err)
+			return
+		}
+	}
+}
+
+// filesOf is the plan's or the state's files.
+func (r *seedResource) filesOf(ctx context.Context, g getter, diags *diag.Diagnostics) types.Map {
+	var m types.Map
+	diags.Append(g.GetAttribute(ctx, path.Root(r.files.attr), &m)...)
+	return m
 }
 
 // send makes a change: an object whose changes run a platform job (waits) waits for the job.
@@ -636,6 +897,11 @@ func (r *seedResource) withInline(ctx context.Context, cfg getter, body map[stri
 func (r *seedResource) name(ctx context.Context, g getter, diags *diag.Diagnostics) string {
 	var n types.String
 	diags.Append(g.GetAttribute(ctx, path.Root(r.keyName()), &n)...)
+	if r.scope != "" {
+		var s types.String
+		diags.Append(g.GetAttribute(ctx, path.Root(r.scope), &s)...)
+		return s.ValueString() + "/" + n.ValueString()
+	}
 	return n.ValueString()
 }
 
@@ -670,6 +936,7 @@ func (r *seedResource) Create(ctx context.Context, req resource.CreateRequest, r
 	if r.inline != nil {
 		r.withInline(ctx, req.Config, body, &resp.Diagnostics)
 	}
+	r.createFields(ctx, req.Plan, body, &resp.Diagnostics)
 	if r.prepare != nil {
 		r.prepare(name, body)
 	}
@@ -699,6 +966,14 @@ func (r *seedResource) Create(ctx context.Context, req resource.CreateRequest, r
 		var ver types.Int64
 		resp.Diagnostics.Append(req.Plan.GetAttribute(ctx, path.Root(r.secret.version), &ver)...)
 		resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root(r.secret.version), ver)...)
+	}
+	if r.files != nil {
+		planned := r.filesOf(ctx, req.Plan, &resp.Diagnostics)
+		r.writeFiles(ctx, name, types.MapNull(types.StringType), planned, &resp.Diagnostics)
+		if resp.Diagnostics.HasError() { // made, its files not: none recorded — the next apply writes them
+			resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root(r.files.attr),
+				types.MapNull(types.StringType))...)
+		}
 	}
 	r.read(ctx, name, &resp.State, resp.Private, &resp.Diagnostics)
 }
@@ -765,6 +1040,15 @@ func (r *seedResource) Update(ctx context.Context, req resource.UpdateRequest, r
 		}
 		resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root(r.secret.version), now)...)
 	}
+	if r.files != nil {
+		was, now := r.filesOf(ctx, req.State, &resp.Diagnostics), r.filesOf(ctx, req.Plan, &resp.Diagnostics)
+		var wrote diag.Diagnostics
+		r.writeFiles(ctx, name, was, now, &wrote)
+		if wrote.HasError() { // the files as before: the next apply writes them again
+			resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root(r.files.attr), was)...)
+		}
+		resp.Diagnostics.Append(wrote...)
+	}
 	r.read(ctx, name, &resp.State, resp.Private, &resp.Diagnostics) // the object's fields as the API has them now
 }
 
@@ -809,7 +1093,18 @@ func (r *seedResource) Delete(ctx context.Context, req resource.DeleteRequest, r
 }
 
 func (r *seedResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
-	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root(r.keyName()), req.ID)...)
+	key := req.ID
+	if r.scope != "" {
+		inst, own, ok := strings.Cut(req.ID, "/")
+		if !ok || inst == "" || own == "" {
+			resp.Diagnostics.AddError("Bad import ID", fmt.Sprintf("Import %s as `%s/<%s>`.", r.title, r.scope,
+				r.keyName()))
+			return
+		}
+		key = own
+		resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root(r.scope), inst)...)
+	}
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root(r.keyName()), key)...)
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), req.ID)...)
 }
 
