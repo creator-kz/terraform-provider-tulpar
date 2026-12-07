@@ -113,6 +113,7 @@ type bkSecret struct {
 type bkInline struct {
 	attr, version, field, set, onlyType, desc string
 	replaces, required                        bool
+	setDesc                                   string // what `set` says ("" — of several secrets)
 }
 
 type seedResource struct {
@@ -465,8 +466,11 @@ func (r *seedResource) Schema(_ context.Context, _ resource.SchemaRequest, resp 
 				int64planmodifier.RequiresReplace()},
 				MarkdownDescription: "Change it (1, 2, …) to make it anew with `" + s.attr + "`."}
 		}
-		attrs[s.set] = schema.BoolAttribute{Computed: true,
-			MarkdownDescription: "Whether the site keeps them (they are never read back)."}
+		setDesc := s.setDesc
+		if setDesc == "" {
+			setDesc = "Whether the site keeps them (they are never read back)."
+		}
+		attrs[s.set] = schema.BoolAttribute{Computed: true, MarkdownDescription: setDesc}
 	}
 	resp.Schema = schema.Schema{MarkdownDescription: r.desc, Attributes: attrs}
 }
