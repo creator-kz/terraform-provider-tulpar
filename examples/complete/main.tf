@@ -1,7 +1,8 @@
 # A small shop on Tulpar VE: its own pool, folder and tag; its network (an SDN VLAN zone, a VNet and a subnet); two
 # web VMs from a cloud image set up by cloud-init, kept on different nodes by DRS where the cluster has them, the first
 # under HA; a cache in a container; the web servers' firewall as a security group; with var.backup, its backups copied
-# off the node every night; with var.vdi, desktops for its staff cloned from a template.
+# off the node every night; with var.vdi, desktops for its staff cloned from a template; with var.cm, Ansible's
+# baseline of its VMs every night.
 
 locals {
   gateway = cidrhost(var.network, 1)
@@ -195,4 +196,57 @@ resource "tulpar_vdi_entitlement" "shop" {
   count    = var.vdi ? 1 : 0
   to       = "pool:${tulpar_vdi_pool.shop[0].name}"
   subjects = var.desktop_users
+}
+
+# The shop's baseline (var.cm): Ansible's inventory of the shop's VMs (by its tag), a project kept in the console with
+# its playbook, a template that runs it with an SSH key the console makes and a schedule running it every night.
+
+resource "tulpar_ansible_credential" "shop" {
+  count        = var.cm ? 1 : 0
+  name         = "shop-deploy"
+  kind         = "ssh"
+  user         = "deploy"
+  generate_key = true
+}
+
+resource "tulpar_ansible_inventory" "shop" {
+  count       = var.cm ? 1 : 0
+  name        = "shop"
+  description = "the shop's VMs"
+  cluster_vms = true
+  vm_tags     = [tulpar_tag.shop.name]
+}
+
+resource "tulpar_ansible_project" "shop" {
+  count = var.cm ? 1 : 0
+  name  = "shop"
+  files = {
+    "site.yml" = <<-YAML
+      - name: Shop baseline
+        hosts: all
+        become: true
+        tasks:
+          - name: Chrony keeps the time
+            ansible.builtin.package:
+              name: chrony
+              state: present
+    YAML
+  }
+}
+
+resource "tulpar_ansible_template" "shop" {
+  count       = var.cm ? 1 : 0
+  name        = "shop-baseline"
+  project     = tulpar_ansible_project.shop[0].name
+  inventory   = tulpar_ansible_inventory.shop[0].name
+  playbook    = "site.yml"
+  credentials = [tulpar_ansible_credential.shop[0].name]
+  become      = true
+}
+
+resource "tulpar_ansible_schedule" "shop" {
+  count    = var.cm ? 1 : 0
+  name     = "shop-nightly"
+  template = tulpar_ansible_template.shop[0].name
+  cron     = "0 2 * * *"
 }

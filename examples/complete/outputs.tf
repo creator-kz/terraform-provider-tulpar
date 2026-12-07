@@ -17,3 +17,8 @@ output "vdi_pool" {
   description = "The staff's pool of desktops (none unless var.vdi)."
   value       = var.vdi ? tulpar_vdi_pool.shop[0].id : null
 }
+
+output "cm_public_key" {
+  description = "With var.cm: the public key to put on the shop's VMs for Ansible (none unless var.cm)."
+  value       = var.cm ? tulpar_ansible_credential.shop[0].public_key : null
+}

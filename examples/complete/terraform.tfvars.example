@@ -8,4 +8,5 @@ ssh_key            = "ssh-ed25519 AAAA... ops@corp"
 # start            = false   # make the guests and leave them stopped
 # backup           = true    # Tulpar 1.32+: copy the shop's backups to USB disks of the node
 # vdi              = true    # Tulpar 1.33+: desktops for the staff, cloned from the template below
+# cm               = true    # Tulpar 1.35+: Ansible's nightly baseline of the shop's VMs
 # desktop_template = 9000

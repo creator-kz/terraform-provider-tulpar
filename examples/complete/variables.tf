@@ -64,6 +64,12 @@ variable "vdi" {
   default     = false
 }
 
+variable "cm" {
+  type        = bool
+  description = "Ansible's nightly baseline of the shop's VMs (Tulpar 1.35+, the site licence's function cm, a service «Ansible»)."
+  default     = false
+}
+
 variable "desktop_template" {
   type        = number
   description = "With var.vdi: the VMID of the desktops' template (a VM template of the cluster)."

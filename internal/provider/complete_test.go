@@ -18,7 +18,9 @@ func TestAccCompleteExample(t *testing.T) {
 		PreCheck:                 func() { testAccPreCheck(t) },
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		CheckDestroy: testAccGone(t, "/pools/c1/shop", "/firewall/c1/groups/shopweb", "/backup/policies/shop-nightly",
-			"/backup/targets/shop-usb", "/backup/repositories/shop-bk"),
+			"/backup/targets/shop-usb", "/backup/repositories/shop-bk", "/cm/ansible/schedules/shop-nightly",
+			"/cm/ansible/templates/shop-baseline", "/cm/ansible/projects/shop", "/cm/ansible/inventories/shop",
+			"/cm/ansible/credentials/shop-deploy"),
 		Steps: []resource.TestStep{{
 			ConfigDirectory: config.StaticDirectory("../../examples/complete"),
 			ConfigVariables: config.Variables{
@@ -29,6 +31,7 @@ func TestAccCompleteExample(t *testing.T) {
 				"container_template": config.StringVariable("local:vztmpl/debian-13-standard_13.1-1_amd64.tar.zst"),
 				"ssh_key":            config.StringVariable(accKey),
 				"backup":             config.BoolVariable(true), // the fake site has the own backup
+				"cm":                 config.BoolVariable(true), // and the configuration management (1.35)
 			},
 			Check: resource.ComposeAggregateTestCheckFunc(
 				resource.TestCheckResourceAttr("tulpar_vm.web.0", "name", "shop-web-1"),
@@ -39,6 +42,9 @@ func TestAccCompleteExample(t *testing.T) {
 				resource.TestCheckResourceAttr("tulpar_sdn_subnet.shop", "gateway", "10.77.0.1"),
 				resource.TestCheckResourceAttr("tulpar_backup_policy.shop.0", "guests.tags.0", "shop"),
 				resource.TestCheckResourceAttr("tulpar_backup_policy.shop.0", "to", "shop-usb"),
+				resource.TestCheckResourceAttr("tulpar_ansible_inventory.shop.0", "vm_tags.0", "shop"),
+				resource.TestCheckResourceAttr("tulpar_ansible_schedule.shop.0", "template", "shop-baseline"),
+				resource.TestCheckResourceAttrSet("tulpar_ansible_credential.shop.0", "public_key"),
 			),
 		}},
 	})
