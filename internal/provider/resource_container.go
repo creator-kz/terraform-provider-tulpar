@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"net/url"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -61,6 +62,8 @@ type containerModel struct {
 	Password    types.String `tfsdk:"password"`
 	SSHKeys     types.List   `tfsdk:"ssh_keys"`
 	Network     types.Object `tfsdk:"network"`
+	More        types.List   `tfsdk:"more_networks"`
+	Mounts      types.List   `tfsdk:"mounts"`
 	OnBoot      types.Bool   `tfsdk:"onboot"`
 	Protection  types.Bool   `tfsdk:"protection"`
 	Tags        types.Set    `tfsdk:"tags"`
@@ -82,6 +85,19 @@ type ctNetModel struct {
 var ctNetTypes = map[string]attr.Type{"bridge": types.StringType, "vlan": types.Int64Type, "ip": types.StringType,
 	"gw": types.StringType, "firewall": types.BoolType, "mac": types.StringType}
 
+// ctMountModel is a mount point of a container (1.0.0): mpI of its configuration.
+type ctMountModel struct {
+	Path    types.String `tfsdk:"path"`
+	Storage types.String `tfsdk:"storage"`
+	SizeGiB types.Int64  `tfsdk:"size_gib"`
+}
+
+var (
+	ctMountTypes = map[string]attr.Type{"path": types.StringType, "storage": types.StringType, "size_gib": types.Int64Type}
+	ctMountKeyRE = regexp.MustCompile(`^mp(\d+)$`)
+	ctMountRE    = regexp.MustCompile(`^/[^\s,=]{0,254}$`)
+)
+
 // madeWith: what a container is made from (its template, password, keys) replaces it when it changes — not when the
 // state has none (an imported container: recorded in place).
 func madeWithString(_ context.Context, req planmodifier.StringRequest, resp *stringplanmodifier.RequiresReplaceIfFuncResponse) {
@@ -100,7 +116,7 @@ func (r *containerResource) Schema(_ context.Context, _ resource.SchemaRequest, 
 	why := "what the container is made from replaces it"
 	resp.Schema = schema.Schema{
 		MarkdownDescription: "A container made from a template, then kept as the configuration says — its root " +
-			"disk (it grows), processors, memory and swap, its first adapter, options, pool, folder, the node (a " +
+			"disk (it grows), processors, memory and swap, its adapters, its mount points, options, pool, folder, the node (a " +
 			"change migrates it, a running one restarts) and running or not. Each change of its configuration carries " +
 			"the ETag read. Destroying it stops it and deletes it with its disks.",
 		Attributes: map[string]schema.Attribute{
@@ -152,6 +168,33 @@ func (r *containerResource) Schema(_ context.Context, _ resource.SchemaRequest, 
 					"firewall": optBool("The container's firewall on this adapter."),
 					"mac":      optStr("Its MAC, upper case; left out — EVI's."),
 				}},
+			"more_networks": schema.ListNestedAttribute{Optional: true, Computed: true,
+				PlanModifiers: []planmodifier.List{listplanmodifier.UseStateForUnknown()},
+				MarkdownDescription: "Its adapters after the first, in order: `more_networks[i]` is `net(i+1)` " +
+					"(`eth(i+1)` inside); one past the list's end is removed. The list left out — they are not managed.",
+				NestedObject: schema.NestedAttributeObject{Attributes: map[string]schema.Attribute{
+					"bridge": schema.StringAttribute{Required: true, MarkdownDescription: "A bridge or a VNet."},
+					"vlan": schema.Int64Attribute{Optional: true, MarkdownDescription: "Its VLAN tag on the bridge.",
+						Validators: []validator.Int64{int64validator.Between(1, 4094)}},
+					"ip":       elemStr("`dhcp` (default) or `10.0.0.5/24`."),
+					"gw":       schema.StringAttribute{Optional: true, MarkdownDescription: "The gateway (with an address)."},
+					"firewall": elemBool("The container's firewall on this adapter."),
+					"mac":      elemStr("Its MAC, upper case; left out — EVI's."),
+				}}},
+			"mounts": schema.ListNestedAttribute{Optional: true, Computed: true,
+				PlanModifiers: []planmodifier.List{listplanmodifier.UseStateForUnknown()},
+				MarkdownDescription: "Its mount points in order: `mounts[i]` is `mpI`. One past the list's end is " +
+					"added; a mount point grows and moves to another storage — its path stays, it does not shrink, and " +
+					"none is taken away (the API detaches no mount point of a container: it stays while the container " +
+					"is). The list left out — they are not managed.",
+				NestedObject: schema.NestedAttributeObject{Attributes: map[string]schema.Attribute{
+					"path": schema.StringAttribute{Required: true, MarkdownDescription: "Where it is mounted: `/data`.",
+						Validators: []validator.String{stringvalidator.RegexMatches(ctMountRE,
+							"must be an absolute path without spaces, commas and «=»")}},
+					"storage": schema.StringAttribute{Required: true, MarkdownDescription: "Its storage; a change moves it."},
+					"size_gib": schema.Int64Attribute{Required: true, MarkdownDescription: "Its size, GiB; it grows, " +
+						"it does not shrink.", Validators: []validator.Int64{int64validator.Between(1, 65536)}},
+				}}},
 			"onboot":     optBool("Started with its node."),
 			"protection": optBool("Protected from deletion."),
 			"tags": schema.SetAttribute{ElementType: types.StringType, Optional: true, MarkdownDescription: "Its tags, lower case.",
@@ -185,6 +228,29 @@ func (r *containerResource) ModifyPlan(ctx context.Context, req resource.ModifyP
 	}
 	if !want.Node.IsUnknown() && !want.Node.Equal(was.Node) {
 		resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root("current_node"), types.StringUnknown())...)
+	}
+	var had, wanted []ctMountModel
+	if known(was.Mounts) && known(want.Mounts) {
+		resp.Diagnostics.Append(was.Mounts.ElementsAs(ctx, &had, false)...)
+		resp.Diagnostics.Append(want.Mounts.ElementsAs(ctx, &wanted, false)...)
+	}
+	if len(wanted) < len(had) {
+		resp.Diagnostics.AddAttributeError(path.Root("mounts"), "A mount point stays",
+			fmt.Sprintf("%d mount points → %d: the API detaches no mount point of a container — it stays while the "+
+				"container is; keep it in the list.", len(had), len(wanted)))
+	}
+	for i := 0; i < len(had) && i < len(wanted); i++ {
+		at := path.Root("mounts").AtListIndex(i)
+		if known(wanted[i].Path) && wanted[i].Path.ValueString() != had[i].Path.ValueString() {
+			resp.Diagnostics.AddAttributeError(at.AtName("path"), "A mount point's path stays",
+				fmt.Sprintf("mp%d: %s → %s: a mount point keeps its path (add another one).", i,
+					had[i].Path.ValueString(), wanted[i].Path.ValueString()))
+		}
+		if known(wanted[i].SizeGiB) && wanted[i].SizeGiB.ValueInt64() < had[i].SizeGiB.ValueInt64() {
+			resp.Diagnostics.AddAttributeError(at.AtName("size_gib"), "A disk does not shrink",
+				fmt.Sprintf("mp%d: %d GiB → %d GiB: a disk only grows.", i, had[i].SizeGiB.ValueInt64(),
+					wanted[i].SizeGiB.ValueInt64()))
+		}
 	}
 }
 
@@ -266,6 +332,51 @@ func (m *containerModel) fill(ctx context.Context, c *vmConfig, diags *diag.Diag
 		m.Storage = types.StringValue(store)
 	}
 	m.Network = objectOf(ctx, ctNetTypes, ctNetOf(c.str("net0")), diags)
+	more := []ctNetModel{}
+	for _, k := range ctMoreKeys(c.Config) {
+		more = append(more, ctNetOf(c.str(k)))
+	}
+	m.More = listOfObjects(ctx, ctNetTypes, more, diags)
+	mounts := []ctMountModel{}
+	for _, k := range ctMountKeys(c.Config) {
+		mounts = append(mounts, ctMountOf(c.str(k)))
+	}
+	m.Mounts = listOfObjects(ctx, ctMountTypes, mounts, diags)
+}
+
+// ctMoreKeys are the adapters after the first (net1, net2, …), in order.
+func ctMoreKeys(conf map[string]any) []string {
+	return slices.DeleteFunc(netKeys(conf), func(k string) bool { return k == "net0" })
+}
+
+// ctMountKeys are the mount points (mp0, mp1, …), in their numbers' order.
+func ctMountKeys(conf map[string]any) []string {
+	var keys []string
+	for k := range conf {
+		if ctMountKeyRE.MatchString(k) {
+			keys = append(keys, k)
+		}
+	}
+	slices.SortFunc(keys, func(a, b string) int {
+		x, _ := strconv.Atoi(a[2:])
+		y, _ := strconv.Atoi(b[2:])
+		return x - y
+	})
+	return keys
+}
+
+// ctMountOf is a mount point of EVI's («ceph-vm:vm-200-disk-1,mp=/data,size=8G»).
+func ctMountOf(value string) ctMountModel {
+	m := ctMountModel{Path: types.StringNull(), Storage: types.StringNull(), SizeGiB: types.Int64Value(gib(value))}
+	if store, _, ok := strings.Cut(value, ":"); ok && !strings.Contains(store, ",") {
+		m.Storage = types.StringValue(store)
+	}
+	for _, part := range strings.Split(value, ",") {
+		if k, v, _ := strings.Cut(part, "="); k == "mp" {
+			m.Path = types.StringValue(v)
+		}
+	}
+	return m
 }
 
 func (r *containerResource) read(ctx context.Context, m *containerModel, p private, diags *diag.Diagnostics) bool {
@@ -408,6 +519,9 @@ func (r *containerResource) converge(ctx context.Context, want containerModel, w
 			}
 		}
 	}
+	if !r.extras(ctx, calls, c.Config, want, have, step, diags) {
+		return
+	}
 	guest := fmt.Sprintf("%s/%d", want.Cluster.ValueString(), want.VMID.ValueInt64())
 	if !want.Pool.Equal(have.Pool) && !want.Pool.IsUnknown() {
 		to := "-"
@@ -444,6 +558,88 @@ func (r *containerResource) converge(ctx context.Context, want containerModel, w
 			step("Cannot stop the container", calls.other(ctx, "POST", r.ctPath(want)+"/power/stop", map[string]any{}))
 		}
 	}
+}
+
+// extras makes the adapters after the first and the mount points the wanted ones (a list not known — not managed):
+// an adapter changed, added or — one past the list's end — removed; a mount point moved, grown or added.
+func (r *containerResource) extras(ctx context.Context, calls *vmCalls, conf map[string]any, want, have containerModel,
+	step func(string, error) bool, diags *diag.Diagnostics) bool {
+	if known(want.More) {
+		var w, h []ctNetModel
+		diags.Append(want.More.ElementsAs(ctx, &w, false)...)
+		diags.Append(have.More.ElementsAs(ctx, &h, false)...)
+		keys := ctMoreKeys(conf)
+		for i, n := range w {
+			if i < len(h) {
+				if spec := ctNicSpec(n, h[i]); len(spec) > 0 {
+					if _, err := calls.config(ctx, "PATCH", "/nics/"+keys[i], spec); !step("Cannot change the "+
+						"container's adapter "+keys[i], err) {
+						return false
+					}
+				}
+				continue
+			}
+			if _, err := calls.config(ctx, "POST", "/nics", ctNicNew(n)); !step("Cannot add the container's adapter", err) {
+				return false
+			}
+		}
+		for i := len(h) - 1; i >= len(w); i-- {
+			if _, err := calls.config(ctx, "DELETE", "/nics/"+keys[i], nil); !step("Cannot remove the container's "+
+				"adapter "+keys[i], err) {
+				return false
+			}
+		}
+	}
+	if known(want.Mounts) {
+		var w, h []ctMountModel
+		diags.Append(want.Mounts.ElementsAs(ctx, &w, false)...)
+		diags.Append(have.Mounts.ElementsAs(ctx, &h, false)...)
+		keys := ctMountKeys(conf)
+		for i, mp := range w {
+			if i >= len(h) {
+				if _, err := calls.config(ctx, "POST", "/disks", map[string]any{"storage": mp.Storage.ValueString(),
+					"size_gib": mp.SizeGiB.ValueInt64(), "mountpoint": mp.Path.ValueString()}); !step(
+					"Cannot add the container's mount point "+mp.Path.ValueString(), err) {
+					return false
+				}
+				continue
+			}
+			if mp.Storage.ValueString() != h[i].Storage.ValueString() {
+				if _, err := calls.config(ctx, "POST", "/disks/"+keys[i]+"/move", map[string]any{
+					"storage": mp.Storage.ValueString()}); !step("Cannot move the container's mount point "+keys[i], err) {
+					return false
+				}
+			}
+			if grow := mp.SizeGiB.ValueInt64() - h[i].SizeGiB.ValueInt64(); grow > 0 {
+				if _, err := calls.config(ctx, "POST", "/disks/"+keys[i]+"/resize", map[string]any{"grow_gib": grow}); !step(
+					"Cannot grow the container's mount point "+keys[i], err) {
+					return false
+				}
+			}
+		}
+	}
+	return !diags.HasError()
+}
+
+// ctNicNew is a new adapter of the container: every setting it is given.
+func ctNicNew(n ctNetModel) map[string]any {
+	out := map[string]any{"bridge": n.Bridge.ValueString()}
+	if known(n.VLAN) {
+		out["vlan"] = n.VLAN.ValueInt64()
+	}
+	if known(n.IP) {
+		out["ip"] = n.IP.ValueString()
+	}
+	if known(n.GW) {
+		out["gw"] = n.GW.ValueString()
+	}
+	if known(n.Firewall) {
+		out["firewall"] = n.Firewall.ValueBool()
+	}
+	if known(n.MAC) {
+		out["mac"] = n.MAC.ValueString()
+	}
+	return out
 }
 
 // ctNicSpec is what differs of the container's first adapter (null removes a setting).

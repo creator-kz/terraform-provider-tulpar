@@ -80,3 +80,70 @@ func TestAccContainer(t *testing.T) {
 		},
 	})
 }
+
+func ctExtrasCfg(more, mounts string) string {
+	return fmt.Sprintf(`
+resource "tulpar_container" "cx" {
+  cluster    = "c1"
+  vmid       = 9402
+  node       = "evi01"
+  name       = "acc-cx"
+  ostemplate = "local:vztmpl/debian-13-standard_13.1-1_amd64.tar.zst"
+  storage    = "ceph-vm"
+  password   = "Acc-cx-pa55word!"
+  network    = { bridge = "vmbr0" }
+  %s
+  %s
+  started    = false
+}`, more, mounts)
+}
+
+// TestAccContainerMoreNetworksAndMounts (1.0.0): a container with a second adapter and a mount point; imported with
+// them; the adapter changed and a third added, the mount point grown and a second added; the third adapter removed;
+// a mount point taken away, shrunk or given another path — refused in the plan; the lists left out — not managed.
+func TestAccContainerMoreNetworksAndMounts(t *testing.T) {
+	one := `more_networks = [{ bridge = "vmbr0", vlan = 20, ip = "10.20.0.5/24" }]`
+	two := `more_networks = [{ bridge = "vmbr0", vlan = 21, ip = "10.20.0.5/24" }, { bridge = "vmbr0", ip = "dhcp" }]`
+	m1 := `mounts = [{ path = "/data", storage = "ceph-vm", size_gib = 4 }]`
+	m2 := `mounts = [{ path = "/data", storage = "ceph-vm", size_gib = 6 }, { path = "/logs", storage = "ceph-vm", size_gib = 2 }]`
+	const ct = "tulpar_container.cx"
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		CheckDestroy:             testAccGone(t, "/containers/c1/9402/config"),
+		Steps: []resource.TestStep{
+			{Config: ctExtrasCfg(one, m1), Check: resource.ComposeAggregateTestCheckFunc(
+				resource.TestCheckResourceAttr(ct, "more_networks.#", "1"),
+				resource.TestCheckResourceAttr(ct, "more_networks.0.vlan", "20"),
+				resource.TestCheckResourceAttr(ct, "more_networks.0.ip", "10.20.0.5/24"),
+				resource.TestCheckResourceAttrSet(ct, "more_networks.0.mac"),
+				resource.TestCheckResourceAttr(ct, "mounts.#", "1"),
+				resource.TestCheckResourceAttr(ct, "mounts.0.path", "/data"),
+				resource.TestCheckResourceAttr(ct, "mounts.0.storage", "ceph-vm"),
+				resource.TestCheckResourceAttr(ct, "mounts.0.size_gib", "4"),
+			)},
+			{ResourceName: ct, ImportState: true, ImportStateId: "c1/9402", ImportStateVerify: true,
+				ImportStateVerifyIgnore: []string{"ostemplate", "password", "ssh_keys"}},
+			{Config: ctExtrasCfg(two, m2), Check: resource.ComposeAggregateTestCheckFunc(
+				resource.TestCheckResourceAttr(ct, "more_networks.#", "2"),
+				resource.TestCheckResourceAttr(ct, "more_networks.0.vlan", "21"),
+				resource.TestCheckResourceAttr(ct, "more_networks.1.ip", "dhcp"),
+				resource.TestCheckResourceAttr(ct, "mounts.#", "2"),
+				resource.TestCheckResourceAttr(ct, "mounts.0.size_gib", "6"),
+				resource.TestCheckResourceAttr(ct, "mounts.1.path", "/logs"),
+				resource.TestCheckResourceAttr(ct, "mounts.1.size_gib", "2"),
+			)},
+			{Config: ctExtrasCfg(one, m2), Check: resource.ComposeAggregateTestCheckFunc(
+				resource.TestCheckResourceAttr(ct, "more_networks.#", "1"),
+				resource.TestCheckResourceAttr(ct, "more_networks.0.vlan", "20"),
+			)},
+			{Config: ctExtrasCfg(one, m1), PlanOnly: true, ExpectError: says("A mount point stays")},
+			{Config: ctExtrasCfg(one, `mounts = [{ path = "/data", storage = "ceph-vm", size_gib = 5 }, `+
+				`{ path = "/logs", storage = "ceph-vm", size_gib = 2 }]`), PlanOnly: true, ExpectError: says("A disk does not shrink")},
+			{Config: ctExtrasCfg(one, `mounts = [{ path = "/srv", storage = "ceph-vm", size_gib = 6 }, `+
+				`{ path = "/logs", storage = "ceph-vm", size_gib = 2 }]`), PlanOnly: true,
+				ExpectError: says("A mount point's path stays")},
+			{Config: ctExtrasCfg("", ""), PlanOnly: true},
+		},
+	})
+}

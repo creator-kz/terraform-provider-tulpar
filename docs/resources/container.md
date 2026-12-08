@@ -3,12 +3,12 @@
 page_title: "tulpar_container Resource - tulpar"
 subcategory: ""
 description: |-
-  A container made from a template, then kept as the configuration says — its root disk (it grows), processors, memory and swap, its first adapter, options, pool, folder, the node (a change migrates it, a running one restarts) and running or not. Each change of its configuration carries the ETag read. Destroying it stops it and deletes it with its disks.
+  A container made from a template, then kept as the configuration says — its root disk (it grows), processors, memory and swap, its adapters, its mount points, options, pool, folder, the node (a change migrates it, a running one restarts) and running or not. Each change of its configuration carries the ETag read. Destroying it stops it and deletes it with its disks.
 ---
 
 # tulpar_container (Resource)
 
-A container made from a template, then kept as the configuration says — its root disk (it grows), processors, memory and swap, its first adapter, options, pool, folder, the node (a change migrates it, a running one restarts) and running or not. Each change of its configuration carries the ETag read. Destroying it stops it and deletes it with its disks.
+A container made from a template, then kept as the configuration says — its root disk (it grows), processors, memory and swap, its adapters, its mount points, options, pool, folder, the node (a change migrates it, a running one restarts) and running or not. Each change of its configuration carries the ETag read. Destroying it stops it and deletes it with its disks.
 
 ## Example Usage
 
@@ -29,6 +29,10 @@ resource "tulpar_container" "dns" {
     ip     = "10.20.0.53/24"
     gw     = "10.20.0.1"
   }
+
+  # eth1 on the storage network; a mount point for the zones' files (1.0.0)
+  more_networks = [{ bridge = "vmbr0", vlan = 30, ip = "10.30.0.53/24" }]
+  mounts        = [{ path = "/var/lib/bind", storage = "ceph-vm", size_gib = 2 }]
 }
 ```
 
@@ -50,6 +54,8 @@ resource "tulpar_container" "dns" {
 - `description` (String) Its notes (up to 8000 characters).
 - `folder_id` (Number) Its folder; left out — none.
 - `memory` (Number) Memory, MiB.
+- `more_networks` (Attributes List) Its adapters after the first, in order: `more_networks[i]` is `net(i+1)` (`eth(i+1)` inside); one past the list's end is removed. The list left out — they are not managed. (see [below for nested schema](#nestedatt--more_networks))
+- `mounts` (Attributes List) Its mount points in order: `mounts[i]` is `mpI`. One past the list's end is added; a mount point grows and moves to another storage — its path stays, it does not shrink, and none is taken away (the API detaches no mount point of a container: it stays while the container is). The list left out — they are not managed. (see [below for nested schema](#nestedatt--mounts))
 - `onboot` (Boolean) Started with its node.
 - `password` (String, Sensitive) root's password at its making (8 characters or more; or ssh_keys).
 - `pool` (String) Its resource pool; left out — none.
@@ -81,6 +87,32 @@ Optional:
 - `ip` (String) `dhcp` (default; an IPAM segment's address when its bridge is one) or `10.0.0.5/24`.
 - `mac` (String) Its MAC, upper case; left out — EVI's.
 - `vlan` (Number) Its VLAN tag on the bridge.
+
+
+<a id="nestedatt--more_networks"></a>
+### Nested Schema for `more_networks`
+
+Required:
+
+- `bridge` (String) A bridge or a VNet.
+
+Optional:
+
+- `firewall` (Boolean) The container's firewall on this adapter.
+- `gw` (String) The gateway (with an address).
+- `ip` (String) `dhcp` (default) or `10.0.0.5/24`.
+- `mac` (String) Its MAC, upper case; left out — EVI's.
+- `vlan` (Number) Its VLAN tag on the bridge.
+
+
+<a id="nestedatt--mounts"></a>
+### Nested Schema for `mounts`
+
+Required:
+
+- `path` (String) Where it is mounted: `/data`.
+- `size_gib` (Number) Its size, GiB; it grows, it does not shrink.
+- `storage` (String) Its storage; a change moves it.
 
 ## Import
 

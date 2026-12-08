@@ -14,4 +14,8 @@ resource "tulpar_container" "dns" {
     ip     = "10.20.0.53/24"
     gw     = "10.20.0.1"
   }
+
+  # eth1 on the storage network; a mount point for the zones' files (1.0.0)
+  more_networks = [{ bridge = "vmbr0", vlan = 30, ip = "10.30.0.53/24" }]
+  mounts        = [{ path = "/var/lib/bind", storage = "ceph-vm", size_gib = 2 }]
 }
