@@ -16,6 +16,7 @@ description: |-
 | 0.5.x | 1.35.0 or later | the same; `cm` (the site licence's function) for the Ansible, Jenkins and Puppet resources and data sources |
 | 0.6.x | 1.36.0 or later | the same; `provision` and `fabric` (the site licence's functions) for the provisioning resources and data sources and the fabric's data source; `controllers` (the commercial edition) for the controllers' data source |
 | 0.7.x | 1.37.0 or later | the same; `settings`, `licence.keys` for the settings and the licence keys; `oncall`, `gsm`, `updates`, `ai` (the site licence's functions) for on-call duty, GSM, the source of updates and the language model's key |
+| 0.8.x | 1.38.0 or later | the same; `guests.reads` for the guest's data source; `evi.backup` (the site licence's function backup) for EVI's backup jobs; `ai` for the AI on duty's settings |
 
 The provider reads the API's capabilities (`GET /api/v1/`) when it starts and at each plan of a resource: a resource
 whose capability the site lacks fails at plan with what it needs — «the Tulpar API at … (version …) lacks …: it needs

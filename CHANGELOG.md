@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.8.0 (2026-12-08)
+
+For Tulpar VE 1.38.0 or later: EVI's backup jobs, the AI on duty's settings and a guest by its number.
+
+* `tulpar_backup_job` — a backup job of EVI: its schedule (EVI's calendar), its backup storage, its guests by number
+  (`vmids`; empty — every guest of the cluster, `exclude` — those left out; `exclude` with `vmids` is refused at
+  plan), its mode and the generations kept (`keep_last`, `keep_daily`, `keep_weekly`, `keep_monthly`; refused by
+  the site on a storage of PBS, which keeps its own). The site names a new job (`backup-<12 hex>`) unless `job_id` is
+  given; the job is saved whole with the ETag it was read with, so a change in the console is planned back.
+  Imported by `cluster/job id`; destroying it deletes the job, not the backups made.
+* `tulpar_ai_duty_settings` — the AI on duty's settings (one object): the skills' switch, the skills and the
+  procedures (on, schedule, channels) the configuration names; those it does not name stay as the site has them.
+  Imported as `ai-duty`; destroying it leaves the settings.
+* The data source `tulpar_guest` — a guest by its number, whatever its kind: `kind` (`vm` or `container`), its name,
+  node, state, template mark, pool and tags.
+* The capabilities of Tulpar 1.38.0 named when missing: `guests.reads`, `evi.tasks`, `evi.backup`, `web-apps`,
+  `acceptance` (the last three — the site licence's `backup`, `apps`, `acceptance`).
+
 ## 0.7.0 (2026-12-08)
 
 For Tulpar VE 1.37.0 or later: the console's settings, on-call duty, GSM, the licence, updates and the AI assistant.
