@@ -8,16 +8,17 @@ the fabric IPAM, roles, bindings, API applications, event subscriptions, from 0.
 environments and autosigning, from 0.6.0 server provisioning — the servers' BMCs and the servers approved into the
 seed as nodes — with the network fabric and the controllers to read, and from 0.7.0 the rest of the site's settings:
 the sections of the console's settings, on-call duty, GSM, the licence keys, the source of updates and the AI
-assistant's key, and from 0.8.0 EVI's backup jobs, the AI on duty's settings and a guest by its number. It works
-with OpenTofu ≥ 1.6 and Terraform ≥ 1.5 (plugin protocol 6) and talks only to Tulpar's integration API (`/api/v1`,
-port 8444 of the console's address) as an application of Tulpar.
+assistant's key, from 0.8.0 EVI's backup jobs, the AI on duty's settings and a guest by its number, and in 1.0.0 —
+the first stable release — every declarative object of the site (the last to come: a container's adapters after the
+first and its mount points). It works with OpenTofu ≥ 1.6 and Terraform ≥ 1.5 (plugin protocol 6) and talks only to
+Tulpar's integration API (`/api/v1`, port 8444 of the console's address) as an application of Tulpar.
 
 ```hcl
 terraform {
   required_providers {
     tulpar = {
       source  = "creator-kz/tulpar"
-      version = "~> 0.8"
+      version = "~> 1.0"
     }
   }
 }
@@ -50,6 +51,7 @@ environments, import of an existing site, pipelines, secrets) ships with Tulpar 
 | 0.6.x | 1.36.0 or later | the same; `provision` and `fabric` (the site licence's functions) for the provisioning resources and data sources and the fabric's data source; `controllers` (the commercial edition) for the controllers' data source |
 | 0.7.x | 1.37.0 or later | the same; `settings`, `licence.keys` for the settings and the licence keys; `oncall`, `gsm`, `updates`, `ai` (the site licence's functions) for on-call duty, GSM, the source of updates and the language model's key |
 | 0.8.x | 1.38.0 or later | the same; `guests.reads` for the guest's data source; `evi.backup` (the site licence's function backup) for EVI's backup jobs; `ai` for the AI on duty's settings |
+| 1.0.x | 1.38.0 or later (released with 1.39.0) | the same; a container's adapters after the first and its mount points need nothing new |
 
 ## Development
 

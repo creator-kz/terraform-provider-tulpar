@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.0.0 (2026-12-08)
+
+The first stable release, for Tulpar VE 1.38.0 or later (released with 1.39.0): every declarative object of the
+site — each operation of Tulpar's API that makes an object or sets its settings — has its resource, or Tulpar's IaC
+guide names why it is not declarative (a snapshot, a restore, a rule added by its position, an enrollment code…);
+Tulpar checks this list against its API at each release. From 1.0.0 on a resource changes only in a major release.
+
+* `tulpar_container` — its adapters after the first (`more_networks`: `more_networks[i]` is `net(i+1)`; one past the
+  list's end is removed) and its mount points (`mounts`: a path, a storage, a size; one past the list's end is added,
+  a mount point grows and moves to another storage; a path changed, a size shrunk or a mount point taken away are
+  refused at plan — the API detaches no mount point of a container). Either list left out is not managed, as before.
+
 ## 0.8.0 (2026-12-08)
 
 For Tulpar VE 1.38.0 or later: EVI's backup jobs, the AI on duty's settings and a guest by its number.

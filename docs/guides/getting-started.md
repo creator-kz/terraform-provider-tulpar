@@ -20,7 +20,7 @@ terraform {
   required_providers {
     tulpar = {
       source  = "creator-kz/tulpar"
-      version = "~> 0.4"
+      version = "~> 1.0"
     }
   }
 }
