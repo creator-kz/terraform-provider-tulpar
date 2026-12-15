@@ -19,6 +19,7 @@ description: |-
 | 0.8.x | 1.38.0 or later | the same; `guests.reads` for the guest's data source; `evi.backup` (the site licence's function backup) for EVI's backup jobs; `ai` for the AI on duty's settings |
 | 1.0.x | 1.38.0 or later (released with 1.39.0) | the same; a container's adapters after the first and its mount points need nothing new |
 | 1.1.x | 1.38.0 or later | the same; `k8s.ci` (Tulpar 1.58.0, the site licence's function k8s) for `tulpar_k8s_ci`; `tulpar_k8s_ingress`'s `address` — Tulpar 1.57.0 or later |
+| 1.2.x | 1.38.0 or later | the same; `k8s.delivery` (Tulpar 1.59.0, the site licence's function k8s) for `tulpar_k8s_delivery` and `tulpar_k8s_delivery_project` |
 
 The provider reads the API's capabilities (`GET /api/v1/`) when it starts and at each plan of a resource: a resource
 whose capability the site lacks fails at plan with what it needs — «the Tulpar API at … (version …) lacks …: it needs

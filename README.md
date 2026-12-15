@@ -10,7 +10,7 @@ seed as nodes — with the network fabric and the controllers to read, and from 
 the sections of the console's settings, on-call duty, GSM, the licence keys, the source of updates and the AI
 assistant's key, from 0.8.0 EVI's backup jobs, the AI on duty's settings and a guest by its number, and in 1.0.0 —
 the first stable release — every declarative object of the site (the last to come: a container's adapters after the
-first and its mount points), from 1.1.0 the CI/CD settings of the Kubernetes cluster and who holds its Ingress address. It works with OpenTofu ≥ 1.6 and Terraform ≥ 1.5 (plugin protocol 6) and talks only to
+first and its mount points), from 1.1.0 the CI/CD settings of the Kubernetes cluster and who holds its Ingress address, from 1.2.0 delivery through Argo CD (its settings and delivery projects). It works with OpenTofu ≥ 1.6 and Terraform ≥ 1.5 (plugin protocol 6) and talks only to
 Tulpar's integration API (`/api/v1`, port 8444 of the console's address) as an application of Tulpar.
 
 ```hcl

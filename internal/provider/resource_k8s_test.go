@@ -380,3 +380,147 @@ func TestAccK8sCIWithoutLicence(t *testing.T) {
 		},
 	})
 }
+
+// --- 1.2.0: delivery through Argo CD (Tulpar 1.59.0) -------------------------------------------------------------
+
+func k8sDeliveryCfg(body string) string {
+	return fmt.Sprintf("resource \"tulpar_k8s_delivery\" \"d\" {\n%s\n}\n", body)
+}
+
+// testAccDelivery: Argo CD's settings as the API reads them (each value as fmt prints it: a list «[a b]»).
+func testAccDelivery(t *testing.T, want map[string]string) resource.TestCheckFunc {
+	return func(*terraform.State) error {
+		got := map[string]any{}
+		testAccGet(t, "/k8s/delivery", &got)
+		for k, v := range want {
+			if fmt.Sprint(got[k]) != v {
+				return fmt.Errorf("Argo CD's %s: %v, not %s", k, got[k], v)
+			}
+		}
+		return nil
+	}
+}
+
+// TestAccK8sDelivery: Argo CD's settings — on or off and the administrators' AD groups; imported; a change made in
+// between refused; destroying the resource gives the groups back and leaves the switch. A group with a comma is refused
+// at plan.
+func TestAccK8sDelivery(t *testing.T) {
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		CheckDestroy:             testAccDelivery(t, map[string]string{"admin_groups": "[argocd-admins]", "enabled": "true"}),
+		Steps: []resource.TestStep{
+			{Config: k8sDeliveryCfg(`  admin_groups = ["ops,devs"]`), PlanOnly: true, ExpectError: says("letters")},
+			{Config: k8sDeliveryCfg(`  admin_groups = ["argocd-admins", "Platform team"]`),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("tulpar_k8s_delivery.d", "id", "delivery"),
+					resource.TestCheckResourceAttr("tulpar_k8s_delivery.d", "enabled", "true"),
+					resource.TestCheckResourceAttr("tulpar_k8s_delivery.d", "deployed", "true"),
+					resource.TestCheckResourceAttr("tulpar_k8s_delivery.d", "ha", "true"),
+					resource.TestCheckResourceAttrSet("tulpar_k8s_delivery.d", "url"),
+					testAccDelivery(t, map[string]string{"admin_groups": "[argocd-admins Platform team]"}),
+				)},
+			{ResourceName: "tulpar_k8s_delivery.d", ImportState: true, ImportStateId: "delivery", ImportStateVerify: true},
+			{Config: k8sDeliveryCfg(`  admin_groups = ["ops"]`), ExpectError: staleSays,
+				ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
+					changedBetween{t, "PUT", "/k8s/delivery", map[string]any{"admin_groups": []string{"argocd-admins"}}}}}},
+			{Config: k8sDeliveryCfg("  enabled = false\n  admin_groups = [\"ops\"]"),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("tulpar_k8s_delivery.d", "enabled", "false"),
+					resource.TestCheckResourceAttr("tulpar_k8s_delivery.d", "deployed", "false"),
+					testAccDelivery(t, map[string]string{"enabled": "false", "admin_groups": "[ops]"}),
+				)},
+			// on again: the next tests find Argo CD as the fake site has it
+			{Config: k8sDeliveryCfg("  enabled = true\n  admin_groups = [\"ops\"]"),
+				Check: testAccDelivery(t, map[string]string{"enabled": "true"})},
+		},
+	})
+}
+
+func k8sProjectCfg(body string) string {
+	return fmt.Sprintf("resource \"tulpar_k8s_delivery_project\" \"p\" {\n  name = \"acc-shop\"\n%s\n}\n", body)
+}
+
+const k8sProjectBase = "  repositories = [\"team/shop\", \"team/shop-api\"]\n  namespaces = [\"acc-shop\"]\n"
+
+// testAccProject: a delivery project as the API reads it; nil — it must not be there.
+func testAccProject(t *testing.T, want map[string]string) resource.TestCheckFunc {
+	return func(*terraform.State) error {
+		got := map[string]any{}
+		status := testAccGetStatus(t, "/k8s/delivery/projects/acc-shop", &got)
+		if want == nil {
+			if status != 404 {
+				return fmt.Errorf("the delivery project acc-shop is still there (%d)", status)
+			}
+			return nil
+		}
+		for k, v := range want {
+			if fmt.Sprint(got[k]) != v {
+				return fmt.Errorf("the project's %s: %v, not %s", k, got[k], v)
+			}
+		}
+		return nil
+	}
+}
+
+// TestAccK8sDeliveryProject: a delivery project made, its windows changed, imported by its name and deleted; what the
+// site would refuse is refused at plan — a reserved name, a namespace of the platform, a repository with «.git», a
+// window's schedule that is not cron.
+func TestAccK8sDeliveryProject(t *testing.T) {
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		CheckDestroy:             testAccProject(t, nil),
+		Steps: []resource.TestStep{
+			{Config: strings.Replace(k8sProjectCfg(k8sProjectBase), `"acc-shop"`, `"default"`, 1), PlanOnly: true,
+				ExpectError: says("taken")},
+			{Config: k8sProjectCfg("  repositories = [\"team/shop\"]\n  namespaces = [\"kube-system\"]"), PlanOnly: true,
+				ExpectError: says("platform")},
+			{Config: k8sProjectCfg("  repositories = [\"team/shop.git\"]\n  namespaces = [\"acc-shop\"]"), PlanOnly: true,
+				ExpectError: says(".git")},
+			{Config: k8sProjectCfg(k8sProjectBase + "  windows = [{ kind = \"deny\", schedule = \"nightly\", duration = \"1h\" }]"),
+				PlanOnly: true, ExpectError: says("cron")},
+			{Config: k8sProjectCfg(k8sProjectBase + "  sync = \"manual\"\n  groups = [\"Shop devs\"]\n" +
+				"  windows = [{ kind = \"deny\", schedule = \"0 22 * * 5\", duration = \"60h\" }]"),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("tulpar_k8s_delivery_project.p", "sync", "manual"),
+					resource.TestCheckResourceAttr("tulpar_k8s_delivery_project.p", "self_heal", "true"),
+					resource.TestCheckResourceAttr("tulpar_k8s_delivery_project.p", "prune", "false"),
+					resource.TestCheckResourceAttr("tulpar_k8s_delivery_project.p", "windows.0.manual_sync", "false"),
+					testAccProject(t, map[string]string{"sync": "manual", "groups": "[Shop devs]",
+						"repositories": "[team/shop team/shop-api]"}),
+				)},
+			{ResourceName: "tulpar_k8s_delivery_project.p", ImportState: true, ImportStateId: "acc-shop",
+				ImportStateVerify: true},
+			{Config: k8sProjectCfg(k8sProjectBase + "  windows = [\n    { kind = \"deny\", schedule = \"0 22 * * 5\", " +
+				"duration = \"60h\" },\n    { kind = \"allow\", schedule = \"0 9 * * 1-5\", duration = \"8h\", " +
+				"manual_sync = true },\n  ]"),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("tulpar_k8s_delivery_project.p", "sync", "auto"),
+					resource.TestCheckResourceAttr("tulpar_k8s_delivery_project.p", "windows.#", "2"),
+					resource.TestCheckResourceAttr("tulpar_k8s_delivery_project.p", "groups.#", "0"),
+					testAccProject(t, map[string]string{"sync": "auto", "groups": "[]"}),
+				)},
+		},
+	})
+}
+
+// TestAccK8sDeliveryWithoutLicence: on a site whose licence lacks «k8s», a plan with a delivery project fails naming
+// the capabilities and the Tulpar that brings the newer one.
+func TestAccK8sDeliveryWithoutLicence(t *testing.T) {
+	other := os.Getenv("TULPAR_NOK8S_API")
+	if other == "" {
+		t.Skip("TULPAR_NOK8S_API: the fake site's second address (a licence without «k8s») is not set")
+	}
+	t.Setenv("TULPAR_API", other)
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{PlanOnly: true, ExpectError: says("k8s.delivery: it needs Tulpar 1.59.0 or later"),
+				Config: k8sProjectCfg(k8sProjectBase)},
+			{PlanOnly: true, ExpectError: says("k8s.delivery: it needs Tulpar 1.59.0 or later"),
+				Config: k8sDeliveryCfg("  enabled = true")},
+		},
+	})
+}

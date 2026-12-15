@@ -79,6 +79,22 @@ func testAccGet(t *testing.T, path string, out any) {
 	}
 }
 
+// testAccGetStatus reads a path of the API into out → 200, or 404 when the object is not there (out untouched).
+func testAccGetStatus(t *testing.T, path string, out any) int {
+	t.Helper()
+	resp, err := testAccClient(t).Do(context.Background(), client.Request{Path: path})
+	if client.IsNotFound(err) {
+		return 404
+	}
+	if err == nil {
+		err = resp.JSON(out)
+	}
+	if err != nil {
+		t.Fatalf("GET %s: %v", path, err)
+	}
+	return 200
+}
+
 func regexpMust(s string) *regexp.Regexp { return regexp.MustCompile(s) }
 
 // changedBetween changes an object through the API after Terraform's plan and before its apply (a PreApply plan

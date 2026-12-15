@@ -618,3 +618,16 @@ func TestBusyPastTheDeadlineIsTheAPIsError(t *testing.T) {
 		t.Fatalf("%d calls, %v: 3 waited out (45 s), then 1 + 2 retries", calls, err)
 	}
 }
+
+// TestNeedNamesTheTulparThatBringsDelivery: delivery through Argo CD (1.59) — a site of 1.58 with «k8s» is told to need
+// 1.59.0, and the licence's function.
+func TestNeedNamesTheTulparThatBringsDelivery(t *testing.T) {
+	srv, ca := site(t, func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"api": "v1", "version": "1.58.0", "capabilities": ["pools", "k8s", "k8s.ci"]}`))
+	})
+	err := newClient(t, srv, ca, nil).Need(context.Background(), "k8s", "k8s.delivery")
+	if err == nil || !strings.Contains(err.Error(), "lacks k8s.delivery") ||
+		!strings.Contains(err.Error(), "Tulpar 1.59.0 or later") || !strings.Contains(err.Error(), "function k8s") {
+		t.Fatalf("%v", err)
+	}
+}

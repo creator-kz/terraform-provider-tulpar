@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.2.0 (2026-12-15)
+
+For Tulpar VE 1.59.0 or later: delivery through Argo CD. Nothing that 1.1.0 had changes.
+
+* `tulpar_k8s_delivery` (new) — Argo CD's settings, one object a site: whether it is on (`enabled`) and the AD groups
+  of its administrators (`admin_groups`). Read-only: whether it runs, its address, its high-availability mode and the
+  end of GitLab's read token for it. Turned off, Argo CD is removed — its applications and projects —, the teams'
+  workloads stay (said as a warning). Destroying the resource gives the groups back (`argocd-admins`) and leaves the
+  switch as it is. Imported as `delivery`.
+* `tulpar_k8s_delivery_project` (new) — a delivery project: the GitLab repositories it takes from (`group/project`),
+  the namespaces it delivers to (each directory `deploy/<namespace>` of its repositories is an application), automatic
+  sync or a manual Sync, self-heal, prune, sync windows and the AD groups of its role. Written whole: what the
+  configuration leaves out is the site's default. A reserved name, a repository with `.git`, a namespace of the
+  platform and a window whose schedule is not cron are refused at plan. Deleting it takes its applications out of Argo
+  CD, their workloads stay. Imported by its name.
+* Both need the capability `k8s.delivery` (Tulpar 1.59.0, the site licence's function k8s): an older site fails at
+  plan, naming it.
+
 ## 1.1.0 (2026-12-15)
 
 For Tulpar VE 1.58.0 or later (the address: 1.57.0): the CI/CD settings of the Kubernetes cluster and who holds the
