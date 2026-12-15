@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.2.1 (2026-12-15)
+
+Security maintenance for Tulpar VE 1.59.1: nothing in the resources changes.
+
+* Built with Go 1.27.5: the `go` line of go.mod is the floor (1.2.0 asked for go 1.25.8, a line without security fixes
+  since Go 1.27). With `GOTOOLCHAIN=local` an older Go stops there instead of building.
+* golang.org/x/net 0.65.0, golang.org/x/text 0.45.0 and google.golang.org/grpc 1.86.0, with the modules they need — the
+  fixes of the Go vulnerability database's records for them (GO-2026-7051, GO-2026-5970, GO-2026-6348 and others).
+  Checked against vuln.go.dev for the packages the provider imports: what is left is GO-2025-3408 (yamux), a withdrawn
+  record.
+* `toolchain_test.go` keeps both floors.
+
 ## 1.2.0 (2026-12-15)
 
 For Tulpar VE 1.59.0 or later: delivery through Argo CD. Nothing that 1.1.0 had changes.
