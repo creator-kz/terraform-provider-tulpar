@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.1.0 (2026-12-15)
+
+For Tulpar VE 1.58.0 or later (the address: 1.57.0): the CI/CD settings of the Kubernetes cluster and who holds the
+Ingress address. Nothing that 1.0.0 had changes.
+
+* `tulpar_k8s_ci` (new) — the CI/CD settings, one object a site: the GitLab runner's pods (`runners`) and the jobs each
+  runs at once (`concurrent`), a job's CPU and memory (`cpu_request_m`, `cpu_limit_m`, `memory_request_mb`,
+  `memory_limit_mb`), the runner's tags and whether it takes untagged jobs, the image builds (BuildKit without root
+  rights, the jobs reach it over mTLS) and the pipelines' registry (`auto`, `gitlab` or `harbor`). Only what the
+  configuration names is sent; the rest is read as it acts. Read-only: whether there is a runner, whether Harbor can be
+  the registry, the registry the pipelines get and the names of the GitLab instance variables the platform sets (never
+  their values). A limit below its request and `run_untagged = false` without tags are refused at plan. Destroying it
+  gives the site its defaults back. Imported as `ci`. It needs the capability `k8s.ci` (Tulpar 1.58.0, the site
+  licence's function k8s): an older site fails at plan, naming it.
+* `tulpar_k8s_ingress` — `address`: `lb` (the balancer pair: a Traefik update without refusals) or `l2` (Cilium over
+  L2), optional; left out, it stays as it acts. Destroying the resource gives the replicas back (`auto`) and leaves the
+  address.
+* A plan refused for missing capabilities names each function of the site's licence once.
+
 ## 1.0.0 (2026-12-08)
 
 The first stable release, for Tulpar VE 1.38.0 or later (released with 1.39.0): every declarative object of the

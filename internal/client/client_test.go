@@ -325,6 +325,26 @@ func TestNeedNamesTheTulparThatBringsVDI(t *testing.T) {
 	}
 }
 
+// TestNeedNamesTheTulparThatBringsCI: the CI/CD settings (1.58) — a site of 1.57 with «k8s» is told to need 1.58.0.
+func TestNeedNamesTheTulparThatBringsCI(t *testing.T) {
+	srv, ca := site(t, func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"api": "v1", "version": "1.57.0", "capabilities": ["pools", "k8s"]}`))
+	})
+	err := newClient(t, srv, ca, nil).Need(context.Background(), "k8s", "k8s.ci")
+	if err == nil || !strings.Contains(err.Error(), "lacks k8s.ci") ||
+		!strings.Contains(err.Error(), "Tulpar 1.58.0 or later") || !strings.Contains(err.Error(), "function k8s") {
+		t.Fatalf("%v", err)
+	}
+	// both missing: the licence's function named once
+	srv2, ca2 := site(t, func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"api": "v1", "version": "1.58.0", "capabilities": ["pools"]}`))
+	})
+	err = newClient(t, srv2, ca2, nil).Need(context.Background(), "k8s", "k8s.ci")
+	if err == nil || !strings.HasSuffix(err.Error(), "and the site licence's function k8s") {
+		t.Fatalf("%v", err)
+	}
+}
+
 func TestOldTulparHasNoCapabilities(t *testing.T) {
 	srv, ca := site(t, func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{"api": "v1", "version": "1.30.1", "openapi": "/api/v1/openapi.json"}`))

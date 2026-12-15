@@ -3,19 +3,21 @@
 page_title: "tulpar_k8s_ingress Resource - tulpar"
 subcategory: ""
 description: |-
-  Traefik's replicas of the Kubernetes cluster's ingress — one setting a site, applied by the ingress's platform job. Destroying the resource gives them back to the site (auto). Needs Tulpar 1.34.0+ and the licence's function «k8s».
+  Traefik's replicas of the Kubernetes cluster's ingress and the Ingress address — one object a site, applied by the ingress's platform job. Destroying the resource gives the replicas back to the site (auto) and leaves the address. Needs Tulpar 1.34.0+ and the licence's function «k8s».
 ---
 
 # tulpar_k8s_ingress (Resource)
 
-Traefik's replicas of the Kubernetes cluster's ingress — one setting a site, applied by the ingress's platform job. Destroying the resource gives them back to the site (`auto`). Needs Tulpar 1.34.0+ and the licence's function «k8s».
+Traefik's replicas of the Kubernetes cluster's ingress and the Ingress address — one object a site, applied by the ingress's platform job. Destroying the resource gives the replicas back to the site (`auto`) and leaves the address. Needs Tulpar 1.34.0+ and the licence's function «k8s».
 
 ## Example Usage
 
 ```terraform
-# Two Traefik replicas whatever the number of workers (two never share a worker).
+# Two Traefik replicas whatever the number of workers (two never share a worker), the Ingress address held by the
+# balancer pair (a Traefik update without refusals).
 resource "tulpar_k8s_ingress" "site" {
   replicas = "2"
+  address  = "lb"
 }
 ```
 
@@ -25,6 +27,10 @@ resource "tulpar_k8s_ingress" "site" {
 ### Required
 
 - `replicas` (String) `auto` (one a worker, up to the site's choice) or a number from 1 up to the cluster's workers (two replicas never share a worker).
+
+### Optional
+
+- `address` (String) Who holds the Ingress address (Tulpar 1.57.0+): `lb` — the balancer pair (a Traefik update without refusals; the pair is deployed by the same job if it never was), `l2` — Cilium over L2, no balancer. The address itself stays (DNS records too); to the pair without a break, back to L2 with a break of a few seconds. Left out — stays as it acts.
 
 ### Read-Only
 

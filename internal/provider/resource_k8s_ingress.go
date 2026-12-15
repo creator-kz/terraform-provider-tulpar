@@ -33,6 +33,7 @@ var (
 	k8sPathRE     = regexp.MustCompile(`^/[A-Za-z0-9._~/%-]*$`)
 	k8sLabelRE    = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 	k8sReplicasRE = regexp.MustCompile(`^(auto|[1-9][0-9]?)$`)
+	k8sAddressRE  = regexp.MustCompile(`^(lb|l2)$`)
 )
 
 const (
@@ -186,8 +187,8 @@ func (cidrList) ValidateList(_ context.Context, req validator.ListRequest, resp 
 	}
 }
 
-// k8sIngressResource is Traefik's replicas of the cluster's ingress (one setting a site); destroying the resource
-// gives them back to the site («auto»).
+// k8sIngressResource is Traefik's replicas of the cluster's ingress and (1.1.0, Tulpar 1.57) the Ingress address — one
+// object a site; destroying the resource gives the replicas back to the site («auto») and leaves the address.
 type k8sIngressResource struct{ base }
 
 var _ resource.ResourceWithImportState = &k8sIngressResource{}
@@ -196,6 +197,7 @@ type k8sIngressModel struct {
 	ID           types.String `tfsdk:"id"`
 	Replicas     types.String `tfsdk:"replicas"`
 	ReplicasAuto types.Int64  `tfsdk:"replicas_auto"`
+	Address      types.String `tfsdk:"address"`
 }
 
 func (r *k8sIngressResource) Metadata(_ context.Context, req resource.MetadataRequest, resp *resource.MetadataResponse) {
@@ -204,8 +206,9 @@ func (r *k8sIngressResource) Metadata(_ context.Context, req resource.MetadataRe
 
 func (r *k8sIngressResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		MarkdownDescription: "Traefik's replicas of the Kubernetes cluster's ingress — one setting a site, applied by " +
-			"the ingress's platform job. Destroying the resource gives them back to the site (`auto`)." + k8sNeeds,
+		MarkdownDescription: "Traefik's replicas of the Kubernetes cluster's ingress and the Ingress address — one " +
+			"object a site, applied by the ingress's platform job. Destroying the resource gives the replicas back to " +
+			"the site (`auto`) and leaves the address." + k8sNeeds,
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{Computed: true, PlanModifiers: keepID, MarkdownDescription: "`ingress`."},
 			"replicas": schema.StringAttribute{Required: true,
@@ -215,6 +218,12 @@ func (r *k8sIngressResource) Schema(_ context.Context, _ resource.SchemaRequest,
 					"must be auto or a number from 1")}},
 			"replicas_auto": schema.Int64Attribute{Computed: true,
 				MarkdownDescription: "How many replicas `auto` gives now."},
+			"address": schema.StringAttribute{Optional: true, Computed: true,
+				MarkdownDescription: "Who holds the Ingress address (Tulpar 1.57.0+): `lb` — the balancer pair (a " +
+					"Traefik update without refusals; the pair is deployed by the same job if it never was), `l2` — " +
+					"Cilium over L2, no balancer. The address itself stays (DNS records too); to the pair without a " +
+					"break, back to L2 with a break of a few seconds. Left out — stays as it acts.",
+				Validators: []validator.String{stringvalidator.RegexMatches(k8sAddressRE, "must be lb or l2")}},
 		},
 	}
 }
@@ -226,8 +235,9 @@ func (r *k8sIngressResource) read(ctx context.Context, m *k8sIngressModel, p pri
 		return
 	}
 	var got struct {
-		Replicas     any `json:"replicas"`
-		ReplicasAuto any `json:"replicas_auto"`
+		Replicas     any     `json:"replicas"`
+		ReplicasAuto any     `json:"replicas_auto"`
+		Address      *string `json:"address"`
 	}
 	if err := resp.JSON(&got); err != nil {
 		diags.AddError("Cannot read the ingress", err.Error())
@@ -235,18 +245,27 @@ func (r *k8sIngressResource) read(ctx context.Context, m *k8sIngressModel, p pri
 	}
 	m.ID, m.Replicas, m.ReplicasAuto = types.StringValue("ingress"), types.StringValue(asString(got.Replicas)),
 		asInt64(got.ReplicasAuto)
+	m.Address = types.StringNull() // a site before 1.57 has none
+	if got.Address != nil {
+		m.Address = types.StringValue(*got.Address)
+	}
 	keepETag(ctx, p, resp.ETag, diags)
 }
 
-// put sends the replicas (a number as a number) and waits for the ingress's job.
-func (r *k8sIngressResource) put(ctx context.Context, replicas, etag string, diags *diag.Diagnostics) {
+// put sends the replicas (a number as a number) and the address when it is known, and waits for the ingress's job.
+func (r *k8sIngressResource) put(ctx context.Context, replicas string, address types.String, etag string,
+	diags *diag.Diagnostics) {
 	var v any = replicas
 	if n, err := strconv.Atoi(replicas); err == nil {
 		v = n
 	}
-	if _, _, err := r.c.Change(ctx, client.Request{Method: "PUT", Path: "/k8s/ingress",
-		Body: map[string]any{"replicas": v}, IfMatch: etag}); err != nil {
-		fail(diags, "Cannot set the ingress's replicas", err)
+	body := map[string]any{"replicas": v}
+	if known(address) {
+		body["address"] = address.ValueString()
+	}
+	if _, _, err := r.c.Change(ctx, client.Request{Method: "PUT", Path: "/k8s/ingress", Body: body,
+		IfMatch: etag}); err != nil {
+		fail(diags, "Cannot set the ingress's replicas and address", err)
 	}
 }
 
@@ -261,7 +280,7 @@ func (r *k8sIngressResource) Create(ctx context.Context, req resource.CreateRequ
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	r.put(ctx, m.Replicas.ValueString(), etagOf(ctx, resp.Private), &resp.Diagnostics)
+	r.put(ctx, m.Replicas.ValueString(), m.Address, etagOf(ctx, resp.Private), &resp.Diagnostics)
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -285,7 +304,7 @@ func (r *k8sIngressResource) Update(ctx context.Context, req resource.UpdateRequ
 	if resp.Diagnostics.HasError() || !r.ready(ctx, &resp.Diagnostics) {
 		return
 	}
-	r.put(ctx, m.Replicas.ValueString(), etagOf(ctx, req.Private), &resp.Diagnostics)
+	r.put(ctx, m.Replicas.ValueString(), m.Address, etagOf(ctx, req.Private), &resp.Diagnostics)
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -293,12 +312,12 @@ func (r *k8sIngressResource) Update(ctx context.Context, req resource.UpdateRequ
 	resp.Diagnostics.Append(resp.State.Set(ctx, m)...)
 }
 
-// Delete gives the replicas back to the site: «auto».
+// Delete gives the replicas back to the site («auto»); the address stays.
 func (r *k8sIngressResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
 	if !r.ready(ctx, &resp.Diagnostics) {
 		return
 	}
-	r.put(ctx, "auto", etagOf(ctx, req.Private), &resp.Diagnostics)
+	r.put(ctx, "auto", types.StringNull(), etagOf(ctx, req.Private), &resp.Diagnostics)
 }
 
 func (r *k8sIngressResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {

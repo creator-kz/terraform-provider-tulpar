@@ -7,6 +7,8 @@ import (
 	"context"
 	"fmt"
 	"net/url"
+	"os"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -262,6 +264,119 @@ resource "tulpar_k8s_ingress_middleware" "ips" {
 				resource.TestCheckResourceAttr("tulpar_k8s_ingress_middleware.auth", "users_wo_version", "2"),
 				testAccNoUsers(t, "acc-auth"),
 			)},
+		},
+	})
+}
+
+// --- 1.1.0: the CI/CD settings (Tulpar 1.58.0), the Ingress address (Tulpar 1.57.0) ----------------------------------
+
+func k8sCICfg(body string) string {
+	return fmt.Sprintf("resource \"tulpar_k8s_ci\" \"c\" {\n%s\n}\n", body)
+}
+
+// testAccCI: the CI/CD settings as the API reads them (each value as fmt prints it: a list «[a b]»).
+func testAccCI(t *testing.T, want map[string]string) resource.TestCheckFunc {
+	return func(*terraform.State) error {
+		got := map[string]any{}
+		testAccGet(t, "/k8s/ci", &got)
+		for k, v := range want {
+			if fmt.Sprint(got[k]) != v {
+				return fmt.Errorf("CI/CD's %s: %v, not %s", k, got[k], v)
+			}
+		}
+		return nil
+	}
+}
+
+// TestAccK8sCI: the CI/CD settings — only what the configuration names is sent, the rest read as it acts; imported;
+// a change made in between refused; the tags and the registry changed; destroying the resource gives the site its
+// defaults back. Wrong values are refused at plan, before the site is asked.
+func TestAccK8sCI(t *testing.T) {
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		CheckDestroy: testAccCI(t, map[string]string{"runners": "1", "concurrent": "4", "tags": "[]",
+			"registry": "auto", "run_untagged": "true"}),
+		Steps: []resource.TestStep{
+			{Config: k8sCICfg(`  tags = ["docker", "bad tag"]`), PlanOnly: true, ExpectError: says("Latin letters")},
+			{Config: k8sCICfg(`  run_untagged = false`), PlanOnly: true, ExpectError: says("no tags")},
+			{Config: k8sCICfg("  cpu_request_m = 500\n  cpu_limit_m = 400"), PlanOnly: true,
+				ExpectError: says("below its request")},
+			{Config: k8sCICfg(`  registry = "nexus"`), PlanOnly: true, ExpectError: says("auto")},
+			{Config: k8sCICfg("  runners = 2\n  tags = [\"docker\", \"linux\"]"), Check: resource.ComposeAggregateTestCheckFunc(
+				resource.TestCheckResourceAttr("tulpar_k8s_ci.c", "id", "ci"),
+				resource.TestCheckResourceAttr("tulpar_k8s_ci.c", "concurrent", "4"),
+				resource.TestCheckResourceAttr("tulpar_k8s_ci.c", "registry", "auto"),
+				resource.TestCheckResourceAttr("tulpar_k8s_ci.c", "registry_resolved", "harbor"),
+				resource.TestCheckResourceAttr("tulpar_k8s_ci.c", "enabled", "true"),
+				resource.TestCheckResourceAttr("tulpar_k8s_ci.c", "variables.#", "8"),
+				testAccCI(t, map[string]string{"runners": "2", "tags": "[docker linux]"}),
+			)},
+			{ResourceName: "tulpar_k8s_ci.c", ImportState: true, ImportStateId: "ci", ImportStateVerify: true},
+			{Config: k8sCICfg("  runners = 3\n  tags = [\"docker\", \"linux\"]"), ExpectError: staleSays,
+				ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
+					changedBetween{t, "PUT", "/k8s/ci", map[string]any{"concurrent": 6}}}}},
+			{Config: k8sCICfg("  runners = 2\n  tags = [\"docker\"]\n  registry = \"gitlab\""),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("tulpar_k8s_ci.c", "concurrent", "6"),
+					resource.TestCheckResourceAttr("tulpar_k8s_ci.c", "registry_resolved", "gitlab"),
+					testAccCI(t, map[string]string{"tags": "[docker]", "registry": "gitlab", "concurrent": "6"}),
+				)},
+		},
+	})
+}
+
+// testAccAddress: the Ingress address as the API reads it.
+func testAccAddress(t *testing.T, want string) resource.TestCheckFunc {
+	return func(*terraform.State) error {
+		var got struct {
+			Address string `json:"address"`
+		}
+		testAccGet(t, "/k8s/ingress", &got)
+		if got.Address != want {
+			return fmt.Errorf("the Ingress address: %s, not %s", got.Address, want)
+		}
+		return nil
+	}
+}
+
+func k8sAddressCfg(address string) string {
+	return fmt.Sprintf("resource \"tulpar_k8s_ingress\" \"i\" {\n  replicas = \"auto\"\n  address  = %q\n}\n", address)
+}
+
+// TestAccK8sIngressAddress: the Ingress address over L2 and back through the balancer pair, imported; a value of
+// neither is refused at plan; destroying the resource leaves the address (only the replicas go back to the site).
+func TestAccK8sIngressAddress(t *testing.T) {
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		CheckDestroy:             testAccAddress(t, "lb"),
+		Steps: []resource.TestStep{
+			{Config: k8sAddressCfg("bgp"), PlanOnly: true, ExpectError: says("lb or l2")},
+			{Config: k8sAddressCfg("l2"), Check: resource.ComposeAggregateTestCheckFunc(
+				resource.TestCheckResourceAttr("tulpar_k8s_ingress.i", "address", "l2"), testAccAddress(t, "l2"))},
+			{ResourceName: "tulpar_k8s_ingress.i", ImportState: true, ImportStateId: "ingress", ImportStateVerify: true},
+			{Config: k8sAddressCfg("lb"), Check: resource.ComposeAggregateTestCheckFunc(
+				resource.TestCheckResourceAttr("tulpar_k8s_ingress.i", "address", "lb"), testAccAddress(t, "lb"))},
+		},
+	})
+}
+
+// TestAccK8sCIWithoutLicence: on a site whose licence lacks «k8s», a plan with the CI/CD settings fails naming both
+// capabilities and the Tulpar that brings the newer one.
+func TestAccK8sCIWithoutLicence(t *testing.T) {
+	other := os.Getenv("TULPAR_NOK8S_API")
+	if other == "" {
+		t.Skip("TULPAR_NOK8S_API: the fake site's second address (a licence without «k8s») is not set")
+	}
+	t.Setenv("TULPAR_API", other)
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{PlanOnly: true, ExpectError: regexp.MustCompile(says("lacks k8s, k8s.ci: it needs Tulpar 1.58.0 or later and "+
+				"the site licence's function k8s").String() + `(\s|$)`), // the function named once
+				Config: k8sCICfg("  runners = 2")},
 		},
 	})
 }

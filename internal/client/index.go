@@ -43,14 +43,14 @@ func (c *Client) Index(ctx context.Context) (*Index, error) {
 var closedBy = map[string]string{"ipam": "ipam", "backup": "backup", "vdi": "vdi", "k8s": "k8s",
 	"services": "services", "san": "san", "tuning": "tuning", "cm": "cm", "provision": "provision", "fabric": "fabric",
 	"oncall": "oncall", "gsm": "gsm", "updates": "updates", "ai": "ai", "evi.backup": "backup", "web-apps": "apps",
-	"acceptance": "acceptance"}
+	"acceptance": "acceptance", "k8s.ci": "k8s"}
 
 // since is the Tulpar that brought a capability (the rest came with 1.31.0).
 var since = map[string]string{"backup": "1.32.0", "vdi": "1.33.0", "k8s": "1.34.0", "services": "1.34.0",
 	"san": "1.34.0", "tuning": "1.34.0", "cm": "1.35.0", "provision": "1.36.0", "fabric": "1.36.0",
 	"controllers": "1.36.0", "settings": "1.37.0", "notify": "1.37.0", "oncall": "1.37.0", "gsm": "1.37.0",
 	"licence.keys": "1.37.0", "updates": "1.37.0", "ai": "1.37.0", "guests.reads": "1.38.0", "evi.tasks": "1.38.0",
-	"evi.backup": "1.38.0", "web-apps": "1.38.0", "acceptance": "1.38.0"}
+	"evi.backup": "1.38.0", "web-apps": "1.38.0", "acceptance": "1.38.0", "k8s.ci": "1.58.0"}
 
 // Need is nil when the API has every capability named, else an error naming the missing ones, the site's version
 // and what brings them.
@@ -63,7 +63,7 @@ func (c *Client) Need(ctx context.Context, capabilities ...string) error {
 	for _, want := range capabilities {
 		if !slices.Contains(idx.Capabilities, want) {
 			missing = append(missing, want)
-			if fn, ok := closedBy[want]; ok {
+			if fn, ok := closedBy[want]; ok && !slices.Contains(licence, fn) {
 				licence = append(licence, fn)
 			}
 		}
@@ -73,7 +73,7 @@ func (c *Client) Need(ctx context.Context, capabilities ...string) error {
 	}
 	needs := "1.31.0"
 	for _, m := range missing {
-		if v, ok := since[m]; ok && v > needs { // the versions compared are all 1.3x.0
+		if v, ok := since[m]; ok && v > needs { // the versions compared are all 1.xx.0
 			needs = v
 		}
 	}
