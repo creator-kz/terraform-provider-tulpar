@@ -65,7 +65,7 @@ func init() {
 					"`<name>-<namespace>`. Changing it makes a new project.",
 				keySays: "must be up to 32 lower-case Latin letters, digits and -, a letter or a digit at its ends",
 				names:   "delivery projects have one set of names", waits: true, notes: true,
-				check:   checkDeliveryProject, fields: deliveryProjectFields,
+				check: checkDeliveryProject, fields: deliveryProjectFields,
 				desc: "A delivery project of Argo CD: the GitLab repositories it takes the applications from and the " +
 					"namespaces it delivers them to — each directory `deploy/<namespace>` of its repositories is an " +
 					"application in that namespace (a team adds one by a commit) —, how (automatic sync, self-heal, " +
